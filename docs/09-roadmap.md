@@ -1,0 +1,85 @@
+# 路线图
+
+> 状态：草案 v0.1 · 最后更新：2026-11-28
+>
+> 时间与成本是规划假设，不是承诺；每个阶段结束设一个"继续/调整"的决策点。
+
+## 阶段总览
+
+| 阶段 | 主题 | 时长（估） | 退出标准 |
+| --- | --- | --- | --- |
+| 一 | Shell 骨架 + 基础模块 | 4–6 个月 | 常用脚本能跑；4 个基础模块；Windows/Linux 一致（除已声明差异） |
+| 二 | Agent 接口 + OCI | 3–4 个月 | 同一模块 Shell/Agent 双用；OCI 拉取带 digest 校验；拒绝路径可读 |
+| 三 | 受限作业控制 + 扩展 | 3–4 个月 | `&`/`wait`/`jobs` 有定义明确、可测试的 TaskScope 语义 |
+
+合计 10–14 个月，1.5–2 人核心团队。粗估人力成本 ¥40–60 万；外包+兼职原型可压到 ¥15–25 万（需求基线数字，待复核）。基础设施：Wasmtime/Rable/OCI 免费层零成本，规模化后 OCI 托管约 ¥3,000–5,000/年。
+
+## 阶段一
+
+### 已完成：里程碑 1（骨架）
+
+- [x] Cargo workspace：`shell-core` + `shell-cli`
+- [x] 根 `wit/shell.wit` 单一真源
+- [x] wasmtime `bindgen!` 编译期绑定
+- [x] MoonBit `cat` 组件：WIT → 绑定 → wasm → 组件 → 调用
+- [x] 端到端测试（`cargo test -p shell-core`，组件缺失时跳过）
+- [x] 构建脚本（PowerShell + Bash）
+- 证据：`cat (wasm) received 2 args`，组件 10,476 B
+
+### 里程碑 2：最小闭环
+
+目标：`cat file.txt` 从解析到执行全链路。
+
+| 工作项 | 验收 |
+| --- | --- |
+| 接入 Rable 0.2.x，封装 `parser` | 解析简单命令/管道/重定向，错误带行列 |
+| 模块注册表：命令名 → 组件路径 | `cat` 不经硬编码路径即可调度 |
+| `ShellState`：cwd/env/argv | 模块通过契约拿到这些值 |
+| stdin 契约扩展（`list<u8>` 或独立接口） | 管道能传递数据 |
+| `echo` / `ls` / `grep`（简化） | 四个模块走同一契约 |
+| REPL 与 `-c` / 脚本文件执行 | 交互与脚本两条入口 |
+| Windows 平台层第一版 | 路径/`NUL`/CRLF 用例通过 |
+
+**决策点 G1**：Rable 在 Windows 上的稳定性与用例通过率是否达标？不达标则评估 shrub-parser 切换（见 [ADR-0003](adr/0003-bash-parser-rable.md)）。
+
+### 里程碑 3：脚本能力
+
+控制流（`if`/`for`/`while`/`case`）、函数、`&&`/`||`、`set -e`/`-u`/`-o pipefail`、glob、here-doc；差分测试接入 CI。
+
+## 阶段二
+
+- Agent `tool` 世界与 `list`/`call` 草案定稿；
+- `capabilities.json` + deny-by-default 裁决；
+- OCI 发布/拉取（digest 固定，签名评估）；
+- MCP 通道（与 ACT 对齐的评估）；
+- Shell 侧 `install` 命令与模块更新策略；
+- 负向安全测试（无权限下读文件/联网必须失败）。
+
+**决策点 G2**：sidecar 清单是否够用，还是需要嵌入组件 custom section？签名是否进入本阶段？
+
+## 阶段三
+
+- `TaskScope` 合成进程树：`&`、`wait`、`jobs`、受限 `kill`；
+- 流式 I/O（评估 WASI 0.3 `stream`/`future`）；
+- 模块库扩展与体积治理；
+- 性能基线（冷启动、每命令开销）；
+- 从 sidecar 迁移到 ACT 嵌入/签名模型的评估。
+
+**决策点 G3**：WASI 0.3 是否已足够成熟，值得把流式 I/O 绑上去？
+
+## 风险
+
+| 风险 | 影响 | 应对 |
+| --- | --- | --- |
+| Rable 在 Windows 或复杂语法上不达标 | 阶段一延期 | 预留 shrub-parser 切换；先跑用例再承诺 |
+| MoonBit 生态摩擦（失败率约 Rust 2.25 倍） | 模块交付慢 | 小模块先行；复杂模块用 Rust；不按 Rust 效率排期 |
+| WASI 0.3 生态节奏 | 流式 I/O 延期 | 0.2 基线可用；流式作为增强而非前置 |
+| OCI/Agent 生态未定型 | 阶段二返工 | 先固定 digest 与 sidecar，签名/嵌入后置 |
+| 范围膨胀（想兼容全部 Bash） | 永远发不出去 | 以本文与 [05](05-compatibility.md) 的矩阵为准，差异写文档 |
+| 安全审查责任被误解 | 用户误信"清单=安全" | [06](06-security.md) 明确声明 + 安装提示 |
+
+## 排期建议
+
+- 阶段一先做 **Windows 可用的最小闭环**，再做语法广度；否则容易在解析器细节里出不来。
+- 每个里程碑先写验收用例，再写实现；没有用例的能力不进矩阵。
+- 文档与 ADR 跟代码同一提交更新，避免"文档追代码"。
