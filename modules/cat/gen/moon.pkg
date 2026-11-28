@@ -1,0 +1,21 @@
+import {
+  "cat/gen/interface/local/shell/command" @command,
+}
+
+warnings = "-44"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: {
+    "wasm": {
+      "export-memory-name": "memory",
+      "heap-start-address": 16,
+      "exports": [
+        "mbt_ffi_cabi_realloc:cabi_realloc",
+        "wasmExportExec:local:shell/command@0.1.0#exec",
+        "wasmExportExecPostReturn:cabi_post_local:shell/command@0.1.0#exec"
+      ],
+    },
+  },
+)

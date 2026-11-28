@@ -1,0 +1,10 @@
+[package]
+name = "shell-cli"
+description = "Thin binary: embed Wasmtime and run a command module"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+shell-core = { path = "../shell-core" }
+wasmtime.workspace = true
+anyhow.workspace = true

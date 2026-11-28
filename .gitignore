@@ -1,0 +1,6 @@
+/target
+**/_build
+modules/*/wit/
+modules/*/*.core.wasm
+modules/*/*.component.wasm
+*.log

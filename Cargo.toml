@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shell-core",
+    "crates/shell-cli",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+# Pinned to the current stable release (2026-11). The blueprint said 22;
+# 22 is two years old and no longer matches wasmtime's component API.
+wasmtime = "51.0.0"
+anyhow = "1"
