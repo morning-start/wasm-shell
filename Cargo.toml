@@ -15,3 +15,4 @@ license = "MIT"
 # 22 is two years old and no longer matches wasmtime's component API.
 wasmtime = "51.0.0"
 anyhow = "1"
+rable = "0.2.2"

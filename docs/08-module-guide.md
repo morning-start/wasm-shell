@@ -32,7 +32,7 @@ modules/<name>/
 
 ## 新建一个 MoonBit 模块
 
-以 `echo` 为例：
+仓库里的 `echo` 就是按下面步骤建的，可以对照 [modules/echo](../modules/echo/) 看结果：
 
 ```bash
 # 1. 从根 WIT 生成项目骨架（脚本会自动复制 wit/；手工做时先复制）
@@ -98,6 +98,7 @@ pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
 | 模块 | 实测 | 预算 |
 | --- | --- | --- |
 | `cat`（最小实现） | 10,476 B | < 50 KB |
+| `echo` | 10,527 B | < 50 KB |
 | 基础文本模块 | — | < 100 KB |
 | 含正则/网络 | — | 单独评估 |
 

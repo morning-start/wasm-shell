@@ -11,6 +11,9 @@ use anyhow::Result;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
 
+pub mod dispatch;
+pub mod parse;
+
 wasmtime::component::bindgen!({
     path: "../../wit/shell.wit",
     world: "shell-module",
@@ -19,6 +22,7 @@ wasmtime::component::bindgen!({
 /// The WIT `command-output` record, re-exported so callers do not need to
 /// know the generated module path.
 pub use crate::exports::local::shell::command::CommandOutput;
+pub use dispatch::{Registry, ShellError};
 
 /// Create the Wasmtime engine the shell runs modules in.
 ///

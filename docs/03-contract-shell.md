@@ -21,7 +21,7 @@ world shell-module {
 }
 ```
 
-任何导出 `local:shell/command` 的组件，都是一个可被调度的命令。`cat` 是目前唯一实现。
+任何导出 `local:shell/command` 的组件，都是一个可被调度的命令。当前实现：`cat`、`echo`（注册表按 `modules/<name>/<name>.component.wasm` 发现）。
 
 ## 语义约定（v0.1）
 
