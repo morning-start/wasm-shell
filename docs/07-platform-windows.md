@@ -31,7 +31,7 @@ trait Platform {
 - 宿主把**原生 cwd**（如 `E:\Workplace\App\wasm-shell`）交给 `WasiCtxBuilder::preopened_dir`，guest 侧只看到 preopen 名 `.`；盘符和反斜杠不过边界。
 - 模块面向 POSIX 路径：`cat src/main.rs` 可用；`\` 不做自动改写，当前按普通字符处理。
 - 绝对路径（`C:/Windows/win.ini`）与 `..` 越界都返回 `permission denied`，退出码 1——由 wasmtime 的 preopen 路径解析拒绝，不是宿主字符串拼接。
-- 已跑通：`cat README.md`（UTF-8 中文正常）、二进制文件逐字节输出、缺失文件 exit 1。
+- 已跑通：`cat README.md`（UTF-8 中文正常）、二进制文件逐字节输出、缺失文件 exit 1；`ls` 的 Unicode/带空格文件名、`-a` 与排序。
 - 尚未做：盘符/UNC 到 preopen 的显式映射、长路径前缀、`/dev/null`/`/tmp` 映射；这些在重定向与平台层落地时补。
 
 ## 路径规则

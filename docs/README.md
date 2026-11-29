@@ -72,6 +72,6 @@
 ## 当前实现状态
 
 - 里程碑 1 完成：WIT → MoonBit 绑定 → Wasm 组件 → Wasmtime 加载调用，`cat` 端到端跑通。
-- 里程碑 2 进行中：契约 v0.2（stdin + 字节输出）、管道执行、注册表调度、`cat`/`echo`、WASI 只读 preopen（`cat` 读真实文件）、`-c`/`-l` 入口，18 个测试通过。
-- 尚未支持：`ls`/`grep`、重定向、变量展开、写文件、REPL、Agent 契约、TaskScope——遇到时明确报错。
+- 里程碑 2 进行中：契约 v0.2（stdin + 字节输出）、管道执行、注册表调度、`cat`/`echo`/`ls`、WASI 只读 preopen、`--root` 可配置、`-c`/`-l` 入口，30 个测试通过。
+- 尚未支持：`grep`、重定向、变量展开、写文件、多挂载、REPL、Agent 契约、TaskScope——遇到时明确报错。
 - 现状细节以 [../README.md](../README.md) 与 [09-roadmap.md](09-roadmap.md) 为准。

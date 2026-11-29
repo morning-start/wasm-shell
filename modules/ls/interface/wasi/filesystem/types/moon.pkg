@@ -1,0 +1,7 @@
+import {
+  "ls/interface/wasi/clocks/wall-clock" @wall-clock,
+  "ls/interface/wasi/io/error" @error,
+  "ls/interface/wasi/io/streams" @streams,
+}
+
+warnings = "-44"

@@ -29,7 +29,7 @@ world shell-guest {
 }
 ```
 
-任何导出 `local:shell/command` 的组件，都是一个可被调度的命令。当前实现：`cat`、`echo`（注册表按 `modules/<name>/<name>.component.wasm` 发现）。`cat` 使用 `shell-guest` world，通过 WASI filesystem 读文件。
+任何导出 `local:shell/command` 的组件，都是一个可被调度的命令。当前实现：`cat`、`echo`、`ls`（注册表按 `modules/<name>/<name>.component.wasm` 发现）。`cat` 与 `ls` 使用 `shell-guest` world，通过 WASI filesystem 访问 preopen。
 
 ## 语义约定（v0.2）
 

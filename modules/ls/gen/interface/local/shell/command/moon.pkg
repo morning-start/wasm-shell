@@ -1,0 +1,7 @@
+import {
+  "ls/interface/wasi/filesystem/preopens" @preopens,
+  "ls/interface/wasi/filesystem/types" @types,
+  "moonbitlang/core/encoding/utf8" @utf8,
+}
+
+warnings = "-44"

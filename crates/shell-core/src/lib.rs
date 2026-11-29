@@ -31,16 +31,32 @@ pub use dispatch::{Registry, ShellError};
 /// cwd, mounted in the guest as `.`. No env, no network, no writes.
 #[derive(Debug, Clone)]
 pub struct Sandbox {
-    pub cwd: PathBuf,
+    /// Host directory mounted into the guest as `.`.
+    pub root: PathBuf,
     pub read_only: bool,
 }
 
 impl Sandbox {
-    pub fn read_only(cwd: impl Into<PathBuf>) -> Self {
+    pub fn read_only(root: impl Into<PathBuf>) -> Self {
         Self {
-            cwd: cwd.into(),
+            root: root.into(),
             read_only: true,
         }
+    }
+
+    /// Canonicalize the root and require it to be an existing directory.
+    pub fn validated(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        let root = root
+            .canonicalize()
+            .map_err(|err| anyhow::anyhow!("sandbox root {}: {err}", root.display()))?;
+        if !root.is_dir() {
+            anyhow::bail!("sandbox root {} is not a directory", root.display());
+        }
+        Ok(Self {
+            root,
+            read_only: true,
+        })
     }
 }
 
@@ -75,8 +91,8 @@ fn wasi_ctx(sandbox: &Sandbox) -> Result<WasiCtx> {
         FsPerms::ReadWrite
     };
     builder
-        .preopened_dir(&sandbox.cwd, ".", perms)
-        .map_err(|err| anyhow::anyhow!("preopening {}: {err}", sandbox.cwd.display()))?;
+        .preopened_dir(&sandbox.root, ".", perms)
+        .map_err(|err| anyhow::anyhow!("preopening {}: {err}", sandbox.root.display()))?;
     Ok(builder.build())
 }
 

@@ -16,6 +16,7 @@ enum Mode {
 
 struct Cli {
     modules: PathBuf,
+    root: PathBuf,
     mode: Mode,
 }
 
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
 fn parse_args() -> Result<Cli> {
     let mut argv = std::env::args().skip(1).peekable();
     let mut modules = PathBuf::from("modules");
+    let mut root = PathBuf::from(".");
     let mut mode = None;
 
     while let Some(arg) = argv.next() {
@@ -53,6 +55,9 @@ fn parse_args() -> Result<Cli> {
             "-m" | "--modules" => {
                 modules = PathBuf::from(argv.next().context("-m requires a directory")?);
             }
+            "--root" => {
+                root = PathBuf::from(argv.next().context("--root requires a directory")?);
+            }
             "-l" | "--list" => mode = Some(Mode::List),
             "-h" | "--help" => {
                 print_usage();
@@ -63,13 +68,16 @@ fn parse_args() -> Result<Cli> {
     }
 
     let mode = mode.context("no command given\n\nrun with -h for usage")?;
-    Ok(Cli { modules, mode })
+    Ok(Cli {
+        modules,
+        root,
+        mode,
+    })
 }
 
 fn run(cli: Cli) -> Result<u8> {
     let engine = shell_core::engine()?;
-    let cwd = std::env::current_dir().context("reading current directory")?;
-    let sandbox = Sandbox::read_only(cwd);
+    let sandbox = Sandbox::validated(cli.root.clone())?;
 
     match cli.mode {
         Mode::Component { path, args } => {
@@ -119,13 +127,14 @@ fn print_usage() {
         "wasm-shell — Bash syntax front-end over Wasm command modules\n\
 \n\
 USAGE:\n\
-  shell-cli -c \"<line>\" [-m <modules-dir>]\n\
-  shell-cli -l [-m <modules-dir>]\n\
+  shell-cli -c \"<line>\" [-m <modules-dir>] [--root <dir>]\n\
+  shell-cli -l [-m <modules-dir>] [--root <dir>]\n\
   shell-cli <module.component.wasm> [args...]\n\
 \n\
 OPTIONS:\n\
   -c <line>          parse and execute one command line\n\
   -m, --modules <d>  modules directory (default: ./modules)\n\
+  --root <dir>       sandbox root exposed to modules (default: .)\n\
   -l, --list         list registered commands\n\
   -h, --help         show this help"
     );

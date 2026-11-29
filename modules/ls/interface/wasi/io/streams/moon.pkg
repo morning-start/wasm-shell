@@ -1,0 +1,6 @@
+import {
+  "ls/interface/wasi/io/error" @error,
+  "ls/interface/wasi/io/poll" @poll,
+}
+
+warnings = "-44"

@@ -1,0 +1,5 @@
+import {
+  "ls/interface/wasi/filesystem/types" @types,
+}
+
+warnings = "-44"
