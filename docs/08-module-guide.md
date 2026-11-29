@@ -97,8 +97,8 @@ pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
 
 | 模块 | 实测 | 预算 |
 | --- | --- | --- |
-| `cat`（最小实现） | 10,476 B | < 50 KB |
-| `echo` | 10,527 B | < 50 KB |
+| `cat`（最小实现） | 12,157 B | < 50 KB |
+| `echo` | 12,123 B | < 50 KB |
 | 基础文本模块 | — | < 100 KB |
 | 含正则/网络 | — | 单独评估 |
 
@@ -126,6 +126,8 @@ pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
 | `rable = "0.1"` | 未接入；registry 为 0.2.2 | 阶段二再做，见 [ADR-0003](adr/0003-bash-parser-rable.md) |
 | 依赖 `wasmtime-wasi` | 暂不需要 | 组件无 import；需要文件/环境时再加 |
 | `derive(Show)` | 用 `--derive-debug` | 新版 MoonBit 标记 `derive(Show)` 为 deprecated |
+| `String::to_bytes` 输出乱码（UTF-16） | 产出字节用 `@utf8.encode(s).to_fixedarray()` | MoonBit 字符串是 UTF-16，`to_bytes` 得到的是 UTF-16 字节；组件边界的 `string` 才由 embed 转码 |
+| 生成包缺少 `@utf8` import | 构建脚本在 `gen/interface/*/*/*/moon.pkg` 注入 | `wit-bindgen` 每次重写该文件，手工加的 import 会被覆盖 |
 
 ## 发布清单（阶段二）
 

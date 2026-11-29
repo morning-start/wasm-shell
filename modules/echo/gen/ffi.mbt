@@ -46,7 +46,7 @@ pub fn wasmExportExecPostReturn(p0 : Int) -> Unit {
 
 ///|
 #doc(hidden)
-pub fn wasmExportExec(p0 : Int, p1 : Int) -> Int {
-      @command.wasmExportExec(p0, p1)
+pub fn wasmExportExec(p0 : Int, p1 : Int, p2 : Int, p3 : Int) -> Int {
+      @command.wasmExportExec(p0, p1, p2, p3)
 }
 

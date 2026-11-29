@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use wasmtime::Engine;
 
-use crate::parse::{self, ParseError, SimpleCommand};
+use crate::parse::{self, ParseError, Pipeline, SimpleCommand};
 use crate::{CommandOutput, Module};
 
 /// Errors that map to shell exit codes (see docs/05-compatibility.md).
@@ -96,12 +96,12 @@ impl Registry {
         self.entries.get(command).map(PathBuf::as_path)
     }
 
-    /// Execute one simple command.
-    pub fn exec(&self, command: &SimpleCommand) -> Result<CommandOutput, ShellError> {
+    /// Execute one simple command with the given stdin.
+    pub fn exec(&self, command: &SimpleCommand, stdin: &[u8]) -> Result<CommandOutput, ShellError> {
         let name = command
             .argv
             .first()
-            .ok_or_else(|| ShellError::Parse(ParseError::Empty))?;
+            .ok_or(ShellError::Parse(ParseError::Empty))?;
         let path = self
             .resolve(name)
             .ok_or_else(|| ShellError::NotFound(name.clone()))?;
@@ -112,25 +112,58 @@ impl Registry {
         })?;
 
         module
-            .exec(&self.engine, &command.argv)
+            .exec(&self.engine, &command.argv, stdin)
             .map_err(|source| ShellError::Module {
                 command: name.clone(),
                 source,
             })
     }
 
-    /// Parse and execute a line, concatenating output like a shell would for
-    /// newline-separated commands.
-    pub fn run_line(&self, line: &str) -> Result<CommandOutput, ShellError> {
-        let commands = parse::parse_line(line)?;
-        let mut stdout = String::new();
-        let mut stderr = String::new();
+    /// Run one pipeline: feed each command's stdout into the next command's
+    /// stdin. stderr is collected in order; the exit code is the last
+    /// command's (bash's default, before `pipefail`).
+    fn exec_pipeline(
+        &self,
+        pipeline: &Pipeline,
+        stdin: &[u8],
+    ) -> Result<CommandOutput, ShellError> {
+        let mut input = stdin.to_vec();
+        let mut stderr = Vec::new();
+        let last = pipeline.commands.len();
+
+        for (index, command) in pipeline.commands.iter().enumerate() {
+            let output = self.exec(command, &input)?;
+            stderr.extend_from_slice(&output.stderr);
+            input = output.stdout;
+            if index + 1 == last {
+                return Ok(CommandOutput {
+                    stdout: input,
+                    stderr,
+                    exit_code: output.exit_code,
+                });
+            }
+        }
+
+        // A pipeline always has at least one command (enforced by the parser).
+        Ok(CommandOutput {
+            stdout: Vec::new(),
+            stderr,
+            exit_code: 0,
+        })
+    }
+
+    /// Parse and execute a line: newline-separated pipelines, each getting the
+    /// same stdin; output and stderr are concatenated.
+    pub fn run_line(&self, line: &str, stdin: &[u8]) -> Result<CommandOutput, ShellError> {
+        let pipelines = parse::parse_line(line)?;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
         let mut exit_code = 0;
 
-        for command in commands {
-            let output = self.exec(&command)?;
-            stdout.push_str(&output.stdout);
-            stderr.push_str(&output.stderr);
+        for pipeline in pipelines {
+            let output = self.exec_pipeline(&pipeline, stdin)?;
+            stdout.extend_from_slice(&output.stdout);
+            stderr.extend_from_slice(&output.stderr);
             exit_code = output.exit_code;
         }
 

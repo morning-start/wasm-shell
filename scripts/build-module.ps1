@@ -38,6 +38,19 @@ try {
     & $witBindgen moonbit wit --out-dir . --project-name $Name --derive-eq --derive-debug --derive-error
     if ($LASTEXITCODE -ne 0) { throw "wit-bindgen failed with exit code $LASTEXITCODE" }
 
+    # wit-bindgen rewrites the generated package files on every run, so the
+    # UTF-8 helper import is re-added here instead of being hand-edited.
+    Get-ChildItem (Join-Path $moduleDir "gen/interface") -Recurse -Filter moon.pkg -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            $text = [System.IO.File]::ReadAllText($_.FullName)
+            if ($text -notmatch "encoding/utf8") {
+                $header = "import {" + [Environment]::NewLine +
+                    '  "moonbitlang/core/encoding/utf8" @utf8,' + [Environment]::NewLine +
+                    "}" + [Environment]::NewLine + [Environment]::NewLine
+                [System.IO.File]::WriteAllText($_.FullName, $header + $text)
+            }
+        }
+
     Write-Host "==> moon build --target wasm --release"
     & moon build --target wasm --release
     if ($LASTEXITCODE -ne 0) { throw "moon build failed with exit code $LASTEXITCODE" }

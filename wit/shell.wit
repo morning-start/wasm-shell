@@ -1,4 +1,4 @@
-package local:shell@0.1.0;
+package local:shell@0.2.0;
 
 /// The single unit of execution the host dispatches to.
 ///
@@ -6,14 +6,18 @@ package local:shell@0.1.0;
 /// and is compiled to a WebAssembly component exporting the `command` world.
 interface command {
     /// Structured result of executing a command.
+    ///
+    /// `stdout` and `stderr` are bytes: shell pipelines carry arbitrary data,
+    /// and decoding to text in the host would corrupt binary streams.
     record command-output {
-        stdout: string,
-        stderr: string,
+        stdout: list<u8>,
+        stderr: list<u8>,
         exit-code: u32,
     }
 
-    /// Execute the command. `args` is argv, with argv[0] the program name.
-    exec: func(args: list<string>) -> result<command-output, string>;
+    /// Execute the command. `args` is argv, with argv[0] the program name;
+    /// `stdin` is the upstream pipe (empty when there is none).
+    exec: func(args: list<string>, stdin: list<u8>) -> result<command-output, string>;
 }
 
 world shell-module {

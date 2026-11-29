@@ -1,6 +1,6 @@
-//! End-to-end: parse a command line, resolve it through the registry, execute.
+//! End-to-end: parse, resolve through the registry, execute.
 //!
-//! Requires `modules/echo/echo.component.wasm`; skipped when absent.
+//! Requires built modules; individual tests skip when their component is absent.
 
 use std::path::PathBuf;
 
@@ -8,42 +8,73 @@ fn modules_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules")
 }
 
+fn registry() -> Option<shell_core::Registry> {
+    if !modules_dir().join("echo/echo.component.wasm").exists()
+        || !modules_dir().join("cat/cat.component.wasm").exists()
+    {
+        eprintln!("skipping: build modules/echo and modules/cat first");
+        return None;
+    }
+    let engine = shell_core::engine().expect("engine");
+    Some(shell_core::Registry::discover(engine, modules_dir()).expect("registry"))
+}
+
 #[test]
 fn dispatches_echo_through_registry() {
-    if !modules_dir().join("echo/echo.component.wasm").exists() {
-        eprintln!("skipping: build modules/echo first (scripts/build-module.ps1 echo)");
-        return;
-    }
+    let Some(registry) = registry() else { return };
+    let output = registry.run_line("echo hello world", &[]).expect("run");
 
-    let engine = shell_core::engine().expect("engine");
-    let registry = shell_core::Registry::discover(engine, modules_dir()).expect("registry");
-    let output = registry.run_line("echo hello world").expect("run");
-
-    assert_eq!(output.stdout, "hello world\n");
-    assert_eq!(output.stderr, "");
+    assert_eq!(output.stdout, b"hello world\n".to_vec());
+    assert!(output.stderr.is_empty());
     assert_eq!(output.exit_code, 0);
 }
 
 #[test]
-fn unknown_command_is_127() {
-    let engine = shell_core::engine().expect("engine");
-    let Ok(registry) = shell_core::Registry::discover(engine, modules_dir()) else {
-        return;
-    };
+fn pipeline_feeds_stdout_into_next_stdin() {
+    let Some(registry) = registry() else { return };
 
-    let err = registry.run_line("definitely-not-a-command").unwrap_err();
-    assert_eq!(err.exit_code(), 127);
-    assert!(err.to_string().contains("command not found"));
+    let output = registry.run_line("echo hello | cat", &[]).expect("run");
+    assert_eq!(output.stdout, b"hello\n".to_vec());
+    assert_eq!(output.exit_code, 0);
+
+    let output = registry
+        .run_line("echo hello | cat | cat", &[])
+        .expect("run");
+    assert_eq!(output.stdout, b"hello\n".to_vec());
 }
 
 #[test]
-fn pipeline_is_rejected_with_exit_2() {
-    let engine = shell_core::engine().expect("engine");
-    let Ok(registry) = shell_core::Registry::discover(engine, modules_dir()) else {
-        return;
-    };
+fn cat_copies_binary_stdin_in_pipeline() {
+    let Some(registry) = registry() else { return };
 
-    let err = registry.run_line("echo a | echo b").unwrap_err();
+    let bytes = [0u8, 255, 1];
+    let output = registry.run_line("cat", &bytes).expect("run");
+    assert_eq!(output.stdout, bytes.to_vec());
+}
+
+#[test]
+fn unknown_command_is_127() {
+    let Some(registry) = registry() else { return };
+
+    let err = registry
+        .run_line("definitely-not-a-command", &[])
+        .unwrap_err();
+    assert_eq!(err.exit_code(), 127);
+    assert!(err.to_string().contains("command not found"));
+
+    let err = registry
+        .run_line("echo a | definitely-not-a-command", &[])
+        .unwrap_err();
+    assert_eq!(err.exit_code(), 127);
+}
+
+#[test]
+fn unsupported_syntax_is_exit_2() {
+    let Some(registry) = registry() else { return };
+
+    let err = registry.run_line("echo a; echo b", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
-    assert!(err.to_string().contains("pipeline"));
+
+    let err = registry.run_line("echo $HOME", &[]).unwrap_err();
+    assert_eq!(err.exit_code(), 2);
 }

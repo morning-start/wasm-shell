@@ -1,19 +1,25 @@
 //! Bash syntax front-end.
 //!
 //! Parsing is delegated to Rable (see docs/adr/0003-bash-parser-rable.md).
-//! This module only narrows the AST to the subset the executor supports today:
-//! a sequence of simple commands. Anything else fails loudly instead of being
-//! silently mis-executed.
+//! This module narrows the AST to what the executor supports today: pipelines
+//! of simple commands. Everything else fails loudly instead of being silently
+//! mis-executed.
 
 use std::fmt;
 
-use rable::{Node, NodeKind};
+use rable::{Node, NodeKind, PipeSep};
 
 /// A command that can be dispatched to a module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimpleCommand {
     /// Full argv; `argv[0]` is the program name.
     pub argv: Vec<String>,
+}
+
+/// A pipeline: one or more commands connected by `|`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pipeline {
+    pub commands: Vec<SimpleCommand>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,19 +41,54 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// Parse a command line into one or more simple commands.
+/// Parse a command line into pipelines.
 ///
-/// Newline-separated commands are accepted; `;`, `&&`, `||`, pipelines and
-/// redirections are rejected for now (documented in docs/05-compatibility.md).
-pub fn parse_line(line: &str) -> Result<Vec<SimpleCommand>, ParseError> {
+/// Newline-separated commands are accepted; `;`, `&&`, `||`, `|&`,
+/// redirections, assignments and expansions are rejected for now (see
+/// docs/05-compatibility.md).
+pub fn parse_line(line: &str) -> Result<Vec<Pipeline>, ParseError> {
     let nodes = rable::parse(line, false)
         .map_err(|err| ParseError::Syntax(format!("line {}: {}", err.line(), err.message())))?;
 
-    let mut commands = Vec::new();
+    let mut pipelines = Vec::with_capacity(nodes.len());
     for node in &nodes {
-        commands.push(simple_command(node)?);
+        pipelines.push(pipeline(node)?);
     }
-    Ok(commands)
+    Ok(pipelines)
+}
+
+fn pipeline(node: &Node) -> Result<Pipeline, ParseError> {
+    match &node.kind {
+        NodeKind::Command { .. } => Ok(Pipeline {
+            commands: vec![simple_command(node)?],
+        }),
+        NodeKind::Pipeline {
+            commands,
+            separators,
+        } => {
+            if separators
+                .iter()
+                .any(|sep| matches!(sep, PipeSep::PipeBoth))
+            {
+                return Err(ParseError::Unsupported("'|&'".into()));
+            }
+            if commands.is_empty() {
+                return Err(ParseError::Empty);
+            }
+            let mut parsed = Vec::with_capacity(commands.len());
+            for command in commands {
+                parsed.push(simple_command(command)?);
+            }
+            Ok(Pipeline { commands: parsed })
+        }
+        NodeKind::List { .. } => Err(ParseError::Unsupported(
+            "command list (';', '&&', '||')".into(),
+        )),
+        other => Err(ParseError::Unsupported(format!(
+            "this construct ({})",
+            node_kind_name(other)
+        ))),
+    }
 }
 
 fn simple_command(node: &Node) -> Result<SimpleCommand, ParseError> {
@@ -72,13 +113,8 @@ fn simple_command(node: &Node) -> Result<SimpleCommand, ParseError> {
             }
             Ok(SimpleCommand { argv })
         }
-        NodeKind::Pipeline { commands, .. } if commands.len() == 1 => simple_command(&commands[0]),
-        NodeKind::Pipeline { .. } => Err(ParseError::Unsupported("pipeline".into())),
-        NodeKind::List { .. } => Err(ParseError::Unsupported(
-            "command list (';', '&&', '||')".into(),
-        )),
         other => Err(ParseError::Unsupported(format!(
-            "this construct ({})",
+            "this construct in a pipeline ({})",
             node_kind_name(other)
         ))),
     }
@@ -174,7 +210,12 @@ mod tests {
     use super::*;
 
     fn argv(line: &str) -> Vec<String> {
-        parse_line(line).expect("parses").remove(0).argv
+        parse_line(line)
+            .expect("parses")
+            .remove(0)
+            .commands
+            .remove(0)
+            .argv
     }
 
     #[test]
@@ -189,16 +230,25 @@ mod tests {
     }
 
     #[test]
-    fn accepts_newline_separated_commands() {
-        let commands = parse_line("echo a\necho b").expect("parses");
-        assert_eq!(commands.len(), 2);
-        assert_eq!(commands[1].argv, vec!["echo", "b"]);
+    fn parses_pipeline() {
+        let pipelines = parse_line("cat a | grep b | cat").expect("parses");
+        assert_eq!(pipelines.len(), 1);
+        let commands = &pipelines[0].commands;
+        assert_eq!(commands.len(), 3);
+        assert_eq!(commands[1].argv, vec!["grep", "b"]);
     }
 
     #[test]
-    fn rejects_pipeline() {
+    fn accepts_newline_separated_commands() {
+        let pipelines = parse_line("echo a\necho b").expect("parses");
+        assert_eq!(pipelines.len(), 2);
+        assert_eq!(pipelines[1].commands[0].argv, vec!["echo", "b"]);
+    }
+
+    #[test]
+    fn rejects_pipe_both() {
         assert!(matches!(
-            parse_line("cat a | grep b"),
+            parse_line("cat a |& cat"),
             Err(ParseError::Unsupported(_))
         ));
     }

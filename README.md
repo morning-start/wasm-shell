@@ -2,7 +2,7 @@
 
 以 **Bash 语法为前端、Wasm 组件为执行单元**的跨平台 Shell。同一批模块脱离开 Shell 后，仍是 Agent 可调用的系统交互能力。
 
-**现状：里程碑 1 完成，里程碑 2 进行中。** 已有 `cat`、`echo` 两个 MoonBit 模块；宿主用 Rable 解析简单命令、按注册表调度。管道、重定向、变量展开、REPL 尚未支持，遇到时会明确报错而不是静默失败。计划见 [路线图](docs/09-roadmap.md)。
+**现状：里程碑 1 完成，里程碑 2 进行中。** 已有 `cat`、`echo` 两个 MoonBit 模块；宿主用 Rable 解析简单命令与管道、按注册表调度，契约 v0.2 用字节流传递 stdin/stdout。重定向、变量展开、文件读取、REPL 尚未支持，遇到时会明确报错而不是静默失败。计划见 [路线图](docs/09-roadmap.md)。
 
 ## 快速开始
 
@@ -31,10 +31,11 @@ cargo run -q -p shell-cli -- modules/cat/cat.component.wasm hello.txt
 ```bash
 cargo run -q -p shell-cli -- -l                   # 已注册命令
 cargo run -q -p shell-cli -- -c "echo hello world"
+cargo run -q -p shell-cli -- -c "echo hello | cat"
 cargo run -q -p shell-cli -- -c "cat hello.txt"
 ```
 
-当前只接受简单命令；`|`、`>`、`$VAR`、`;` 会返回 `not supported yet`（退出码 2）。
+支持简单命令与 `|` 管道；`>`、`$VAR`、`;`、`|&` 会返回 `not supported yet`（退出码 2）。
 
 测试（组件未构建时自动跳过）：
 
@@ -84,9 +85,9 @@ wasm-shell/
 
 ## 下一步
 
-1. 扩展执行器：管道（需要 stdin 契约）、重定向、变量展开；
-2. 补 `ls`/`grep` 模块与 REPL / 脚本文件入口；
-3. `ShellState` 接入 cwd/env，Windows 平台层第一版。
+1. 文件系统能力：WASI preopen + 能力白名单，让 `cat` 真读文件、`ls` 可列目录；
+2. 扩展执行器：重定向、变量展开、`set -e`；
+3. 补 `grep` 与 REPL / 脚本文件入口，`ShellState` 接入 cwd/env。
 
 ## License
 

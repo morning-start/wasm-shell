@@ -21,6 +21,16 @@ cd "$module_dir"
 echo "==> wit-bindgen moonbit"
 "$wit_bindgen" moonbit wit --out-dir . --project-name "$name" --derive-eq --derive-debug --derive-error
 
+# wit-bindgen rewrites the generated package files on every run, so the
+# UTF-8 helper import is re-added here instead of being hand-edited.
+for pkg in "$module_dir"/gen/interface/*/*/*/moon.pkg; do
+    [ -f "$pkg" ] || continue
+    if ! grep -q "encoding/utf8" "$pkg"; then
+        printf 'import {\n  "moonbitlang/core/encoding/utf8" @utf8,\n}\n\n' | cat - "$pkg" > "$pkg.tmp"
+        mv "$pkg.tmp" "$pkg"
+    fi
+done
+
 echo "==> moon build --target wasm --release"
 moon build --target wasm --release
 

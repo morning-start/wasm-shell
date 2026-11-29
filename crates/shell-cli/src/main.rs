@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -70,8 +71,8 @@ fn run(cli: Cli) -> Result<u8> {
 
     match cli.mode {
         Mode::Component { path, args } => {
-            let output = shell_core::run(&engine, &path, &args)?;
-            print_output(&output);
+            let output = shell_core::run(&engine, &path, &args, &[])?;
+            write_output(&output)?;
             Ok(clamp_exit(output.exit_code))
         }
         Mode::List => {
@@ -83,9 +84,9 @@ fn run(cli: Cli) -> Result<u8> {
         }
         Mode::Command(line) => {
             let registry = Registry::discover(engine, &cli.modules)?;
-            match registry.run_line(&line) {
+            match registry.run_line(&line, &[]) {
                 Ok(output) => {
-                    print_output(&output);
+                    write_output(&output)?;
                     Ok(clamp_exit(output.exit_code))
                 }
                 Err(err) => {
@@ -97,9 +98,14 @@ fn run(cli: Cli) -> Result<u8> {
     }
 }
 
-fn print_output(output: &shell_core::CommandOutput) {
-    print!("{}", output.stdout);
-    eprint!("{}", output.stderr);
+fn write_output(output: &shell_core::CommandOutput) -> Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(&output.stdout)?;
+    stdout.flush()?;
+    let mut stderr = std::io::stderr().lock();
+    stderr.write_all(&output.stderr)?;
+    stderr.flush()?;
+    Ok(())
 }
 
 fn clamp_exit(code: u32) -> u8 {

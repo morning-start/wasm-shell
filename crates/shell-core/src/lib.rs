@@ -25,17 +25,14 @@ pub use crate::exports::local::shell::command::CommandOutput;
 pub use dispatch::{Registry, ShellError};
 
 /// Create the Wasmtime engine the shell runs modules in.
-///
-/// The component model is required for every module, so it is enabled once,
-/// here, instead of at each call site.
 pub fn engine() -> Result<Engine> {
     let mut config = wasmtime::Config::new();
     config.wasm_component_model(true);
     Engine::new(&config).map_err(|err| anyhow::anyhow!("creating wasmtime engine: {err}"))
 }
 
-/// Per-invocation store state. Today it is empty; cwd, env, stdin and the
-/// host-provided capabilities will live here.
+/// Per-invocation store state. Today it is empty; cwd, env and host-provided
+/// capabilities will live here.
 #[derive(Default)]
 pub struct ShellState {}
 
@@ -63,8 +60,9 @@ impl Module {
 
     /// Instantiate the module in a fresh store and call `exec`.
     ///
-    /// `argv` is the full argument vector; `argv[0]` is the program name.
-    pub fn exec(&self, engine: &Engine, argv: &[String]) -> Result<CommandOutput> {
+    /// `argv` is the full argument vector (`argv[0]` = program name);
+    /// `stdin` is the upstream pipeline data.
+    pub fn exec(&self, engine: &Engine, argv: &[String], stdin: &[u8]) -> Result<CommandOutput> {
         let linker = Linker::<ShellState>::new(engine);
         let mut store = Store::new(engine, ShellState::default());
         let bindings = ShellModule::instantiate(&mut store, &self.component, &linker)
@@ -72,7 +70,7 @@ impl Module {
 
         let result = bindings
             .local_shell_command()
-            .call_exec(&mut store, argv)
+            .call_exec(&mut store, argv, stdin)
             .map_err(|err| anyhow::anyhow!("calling command.exec: {err}"))?;
 
         result.map_err(|err| anyhow::anyhow!("module returned an error: {err}"))
@@ -92,11 +90,16 @@ pub fn program_name(component: &Path) -> String {
 }
 
 /// Convenience used by the CLI and integration tests: load `component`, call
-/// it with `[program_name, args...]`, and return its output.
-pub fn run(engine: &Engine, component: impl AsRef<Path>, args: &[String]) -> Result<CommandOutput> {
+/// it with `[program_name, args...]` and `stdin`.
+pub fn run(
+    engine: &Engine,
+    component: impl AsRef<Path>,
+    args: &[String],
+    stdin: &[u8],
+) -> Result<CommandOutput> {
     let path = component.as_ref();
     let mut argv = Vec::with_capacity(args.len() + 1);
     argv.push(program_name(path));
     argv.extend(args.iter().cloned());
-    Module::load(engine, path)?.exec(engine, &argv)
+    Module::load(engine, path)?.exec(engine, &argv, stdin)
 }

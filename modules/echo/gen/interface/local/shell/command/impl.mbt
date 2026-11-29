@@ -1,7 +1,11 @@
 // Hand-written implementation of the generated `command` interface.
 
+fn empty_bytes() -> FixedArray[Byte] {
+  @utf8.encode("").to_fixedarray()
+}
+
 ///|
-pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
+pub fn exec(args : Array[String], _stdin : FixedArray[Byte]) -> Result[CommandOutput, String] {
   let mut out = ""
   for i = 1; i < args.length(); i = i + 1 {
     if i > 1 {
@@ -9,5 +13,9 @@ pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
     }
     out = out + args[i]
   }
-  Ok({ stdout: out + "\n", stderr: "", exit_code: 0 })
+  Ok({
+    stdout: @utf8.encode(out + "\n").to_fixedarray(),
+    stderr: empty_bytes(),
+    exit_code: 0,
+  })
 }

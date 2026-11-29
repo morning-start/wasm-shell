@@ -72,6 +72,6 @@
 ## 当前实现状态
 
 - 里程碑 1 完成：WIT → MoonBit 绑定 → Wasm 组件 → Wasmtime 加载调用，`cat` 端到端跑通。
-- 里程碑 2 进行中：Rable 解析简单命令、注册表调度、`echo` 模块、`-c`/`-l` 入口，11 个测试通过。
-- 尚未支持：管道、重定向、变量展开、REPL、Agent 契约、TaskScope——遇到时明确报错。
+- 里程碑 2 进行中：契约 v0.2（stdin + 字节输出）、管道执行、注册表调度、`cat`/`echo`、`-c`/`-l` 入口，15 个测试通过。
+- 尚未支持：重定向、变量展开、文件系统读取、REPL、Agent 契约、TaskScope——遇到时明确报错。
 - 现状细节以 [../README.md](../README.md) 与 [09-roadmap.md](09-roadmap.md) 为准。

@@ -22,10 +22,27 @@ fn moonbit_cat_receives_argv_and_returns_stdout() {
     }
 
     let engine = shell_core::engine().expect("engine");
-    let output = shell_core::run(&engine, &component, &["hello.txt".to_string()]).expect("exec");
+    let output =
+        shell_core::run(&engine, &component, &["hello.txt".to_string()], &[]).expect("exec");
 
     assert_eq!(output.exit_code, 0);
-    assert_eq!(output.stderr, "");
+    assert!(output.stderr.is_empty());
     // argv[0] is prepended by the host: ["cat", "hello.txt"] -> 2 args.
-    assert_eq!(output.stdout, "cat (wasm) received 2 args\n");
+    assert_eq!(output.stdout, b"cat (wasm) received 2 args\n".to_vec());
+}
+
+#[test]
+fn cat_passes_binary_stdin_through() {
+    let component = cat_component();
+    if !component.exists() {
+        eprintln!("skipping: build modules/cat first");
+        return;
+    }
+
+    let engine = shell_core::engine().expect("engine");
+    let stdin = [0u8, 255, 1, 0];
+    let output = shell_core::run(&engine, &component, &[], &stdin).expect("exec");
+
+    assert_eq!(output.stdout, stdin.to_vec());
+    assert_eq!(output.exit_code, 0);
 }

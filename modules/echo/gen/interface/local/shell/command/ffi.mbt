@@ -2,7 +2,7 @@
 
 ///|
 #doc(hidden)
-pub fn wasmExportExec(p0 : Int, p1 : Int) -> Int {
+pub fn wasmExportExec(p0 : Int, p1 : Int, p2 : Int, p3 : Int) -> Int {
 
       let array : Array[String] = [];
       for index = 0; index < (p1); index = index + 1 {
@@ -14,30 +14,34 @@ pub fn wasmExportExec(p0 : Int, p1 : Int) -> Int {
       }
       mbt_ffi_free(p0)
 
-      let (result0) : (Result[CommandOutput, String]) = exec(array);
+      let result0 = mbt_ffi_ptr2bytes(p2, p3)
+
+      let (result1) : (Result[CommandOutput, String]) = exec(array, result0);
       let return_area = mbt_ffi_malloc(24)
 
-      match result0 {
+      match result1 {
             Ok(payload) => {
                   mbt_ffi_store8((return_area) + 0, (0))
 
-                  let ptr = mbt_ffi_str2ptr((payload).stdout)
+                  let ptr = mbt_ffi_bytes2ptr((payload).stdout)
+
                   mbt_ffi_store32((return_area) + 8, (payload).stdout.length())
                   mbt_ffi_store32((return_area) + 4, ptr)
 
-                  let ptr1 = mbt_ffi_str2ptr((payload).stderr)
+                  let ptr2 = mbt_ffi_bytes2ptr((payload).stderr)
+
                   mbt_ffi_store32((return_area) + 16, (payload).stderr.length())
-                  mbt_ffi_store32((return_area) + 12, ptr1)
+                  mbt_ffi_store32((return_area) + 12, ptr2)
                   mbt_ffi_store32((return_area) + 20, ((payload).exit_code).reinterpret_as_int())
 
                   ()
             }
-            Err(payload2) => {
+            Err(payload3) => {
                   mbt_ffi_store8((return_area) + 0, (1))
 
-                  let ptr3 = mbt_ffi_str2ptr(payload2)
-                  mbt_ffi_store32((return_area) + 8, payload2.length())
-                  mbt_ffi_store32((return_area) + 4, ptr3)
+                  let ptr4 = mbt_ffi_str2ptr(payload3)
+                  mbt_ffi_store32((return_area) + 8, payload3.length())
+                  mbt_ffi_store32((return_area) + 4, ptr4)
 
                   ()
             }
@@ -67,16 +71,33 @@ pub fn wasmExportExecPostReturn(p0 : Int) -> Unit {
 }
 
 ///|
-extern "wasm" fn mbt_ffi_load32(offset : Int) -> Int =
-#|(func (param i32) (result i32) local.get 0 i32.load)
+extern "wasm" fn mbt_ffi_malloc(size : Int) -> Int =
+#|(func (param i32) (result i32) (local i32)
+#| local.get 0 i32.const 4 i32.add call $moonbit.gc.malloc
+#| local.tee 1 i32.const 0 call $moonbit.init_array8
+#| local.get 1)
 
 ///|
-extern "wasm" fn mbt_ffi_store8(offset : Int, value : Int) =
-#|(func (param i32) (param i32) local.get 0 local.get 1 i32.store8)
+#owned(str)
+extern "wasm" fn mbt_ffi_str2ptr(str : String) -> Int =
+#|(func (param i32) (result i32) local.get 0)
 
 ///|
 extern "wasm" fn mbt_ffi_load8_u(offset : Int) -> Int =
 #|(func (param i32) (result i32) local.get 0 i32.load8_u)
+
+///|
+extern "wasm" fn mbt_ffi_store32(offset : Int, value : Int) =
+#|(func (param i32) (param i32) local.get 0 local.get 1 i32.store)
+
+///|
+#owned(bytes)
+extern "wasm" fn mbt_ffi_bytes2ptr(bytes : FixedArray[Byte]) -> Int =
+#|(func (param i32) (result i32) local.get 0)
+
+///|
+extern "wasm" fn mbt_ffi_store8(offset : Int, value : Int) =
+#|(func (param i32) (param i32) local.get 0 local.get 1 i32.store8)
 
 ///|
 extern "wasm" fn mbt_ffi_ptr2str(ptr : Int, len : Int) -> String =
@@ -86,22 +107,17 @@ extern "wasm" fn mbt_ffi_ptr2str(ptr : Int, len : Int) -> String =
 #| local.get 0)
 
 ///|
-extern "wasm" fn mbt_ffi_malloc(size : Int) -> Int =
-#|(func (param i32) (result i32) (local i32)
-#| local.get 0 i32.const 4 i32.add call $moonbit.gc.malloc
-#| local.tee 1 i32.const 0 call $moonbit.init_array8
-#| local.get 1)
+extern "wasm" fn mbt_ffi_load32(offset : Int) -> Int =
+#|(func (param i32) (result i32) local.get 0 i32.load)
 
 ///|
 extern "wasm" fn mbt_ffi_free(position : Int) =
 #|(func (param i32) local.get 0 call $moonbit.decref)
 
 ///|
-#owned(str)
-extern "wasm" fn mbt_ffi_str2ptr(str : String) -> Int =
-#|(func (param i32) (result i32) local.get 0)
-
-///|
-extern "wasm" fn mbt_ffi_store32(offset : Int, value : Int) =
-#|(func (param i32) (param i32) local.get 0 local.get 1 i32.store)
+extern "wasm" fn mbt_ffi_ptr2bytes(ptr : Int, len : Int) -> FixedArray[Byte] =
+#|(func (param i32) (param i32) (result i32)
+#| local.get 0
+#| local.get 1 call $moonbit.init_array8
+#| local.get 0)
 
