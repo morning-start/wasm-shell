@@ -1,0 +1,7 @@
+import {
+  "cat/interface/wasi/clocks/wall-clock" @wall-clock,
+  "cat/interface/wasi/io/error" @error,
+  "cat/interface/wasi/io/streams" @streams,
+}
+
+warnings = "-44"

@@ -16,7 +16,8 @@ fn registry() -> Option<shell_core::Registry> {
         return None;
     }
     let engine = shell_core::engine().expect("engine");
-    Some(shell_core::Registry::discover(engine, modules_dir()).expect("registry"))
+    let sandbox = shell_core::Sandbox::read_only(modules_dir());
+    Some(shell_core::Registry::discover(engine, modules_dir(), sandbox).expect("registry"))
 }
 
 #[test]

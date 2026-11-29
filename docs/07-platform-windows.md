@@ -1,6 +1,6 @@
 # 平台与 Windows
 
-> 状态：草案 v0.1 · 适用阶段：一 · 最后更新：2026-11-28
+> 状态：草案 v0.2 · 适用阶段：一 · 最后更新：2026-11-29
 
 ## 原则
 
@@ -26,14 +26,22 @@ trait Platform {
 
 模块与 WIT 只见"统一路径"：UTF-8、`/` 分隔、无盘符前缀、以会话 cwd 为根的相对路径优先。
 
+## 当前实现（v0.2，Windows 实测）
+
+- 宿主把**原生 cwd**（如 `E:\Workplace\App\wasm-shell`）交给 `WasiCtxBuilder::preopened_dir`，guest 侧只看到 preopen 名 `.`；盘符和反斜杠不过边界。
+- 模块面向 POSIX 路径：`cat src/main.rs` 可用；`\` 不做自动改写，当前按普通字符处理。
+- 绝对路径（`C:/Windows/win.ini`）与 `..` 越界都返回 `permission denied`，退出码 1——由 wasmtime 的 preopen 路径解析拒绝，不是宿主字符串拼接。
+- 已跑通：`cat README.md`（UTF-8 中文正常）、二进制文件逐字节输出、缺失文件 exit 1。
+- 尚未做：盘符/UNC 到 preopen 的显式映射、长路径前缀、`/dev/null`/`/tmp` 映射；这些在重定向与平台层落地时补。
+
 ## 路径规则
 
 | 情形 | 处理 |
 | --- | --- |
-| 盘符 `C:\\a\\b` | 宿主转换为统一路径；模块只收到相对/preopen 内路径 |
-| UNC `\\\\server\\share` | 阶段一不支持，报错；阶段二评估映射为 preopen |
+| 盘符 `C:\a\b` | **阶段一拒绝**（无盘符映射）；后续由平台层映射为 preopen 内相对路径 |
+| UNC `\\server\share` | 阶段一不支持，报错；阶段二评估映射为 preopen |
 | 大小写 | 宿主按平台判断；模块不假设大小写敏感 |
-| `..` | 宿主规范化并校验是否逃出 preopen，逃出即拒绝 |
+| `..` | **已实现**：WASI preopen 路径解析拒绝逃逸（实测 `permission denied`） |
 | 长路径（>260） | 宿主导入 `\\\\?\\` 前缀后调用系统 API；WIT 层不感知 |
 | 保留名 `CON`/`NUL`/`AUX`/`COM1` | 宿主拒绝作为普通文件名创建 |
 | `/dev/null` | 宿主映射为 `NUL`；模块不可见 |

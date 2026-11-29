@@ -36,18 +36,20 @@
 - 契约升到 v0.2：`exec(args, stdin)`，`stdout`/`stderr` 为 `list<u8>`（二进制安全）；
 - 执行器支持管道：前段 stdout 作为后段 stdin，stderr 直通，退出码取最后一段；
 - 注册表按 `modules/<name>/<name>.component.wasm` 发现，`-l` 可列出；
-- `cat`、`echo` 两个模块，统一构建链（各约 12 KB）；
+- `cat`、`echo` 两个模块，统一构建链（约 19 KB / 12 KB）；
+- 宿主接入 `wasmtime-wasi`：每次调用一个只读 cwd preopen，WASI 0.2.12；
+- `cat` 真正读文件（含二进制），绝对路径与 `..` 越界实测被拒；
 - `shell-cli -c` 与 `-l` 两个入口；
-- 15 个测试通过（8 解析 + 2 组件 + 5 调度），含二进制 stdin 与 UTF-8 用例。
+- 18 个测试通过（8 解析 + 5 组件含 preopen 正/负向 + 5 调度）。
 
 | 工作项 | 状态 | 验收 |
 | --- | --- | --- |
 | 接入 Rable 0.2.x | ✅ 子集 | 简单命令/管道/引号跑通；重定向、列表、展开返回 `Unsupported` |
 | 模块注册表 | ✅ | `-l` 列出 `cat`/`echo`；无硬编码路径 |
 | stdin / 字节输出契约 | ✅ v0.2 | `echo hello \| cat` 与二进制透传通过 |
-| `cat` / `echo` | ✅ | 四个基础模块中的两个 |
+| `cat` / `echo` | ✅ | `cat` 读文件与 stdin；`echo` 纯函数 |
 | `ShellState`：cwd/env | ⬜ | 模块通过契约拿到这些值 |
-| 文件系统能力（WASI preopen） | ⬜ | `cat` 能真正读文件、`ls` 可列目录 |
+| 文件系统能力（WASI preopen） | ✅ 只读 cwd | `cat` 读文件、绝对路径/`..` 拒绝；`ls` 待做 |
 | `ls` / `grep`（简化） | ⬜ | 四个模块走同一契约 |
 | REPL 与脚本文件执行 | ⬜ | 目前只有 `-c` |
 | Windows 平台层第一版 | ⬜ | 路径/`NUL`/CRLF 用例通过 |

@@ -14,5 +14,6 @@ license = "MIT"
 # Pinned to the current stable release (2026-11). The blueprint said 22;
 # 22 is two years old and no longer matches wasmtime's component API.
 wasmtime = "51.0.0"
+wasmtime-wasi = { version = "51.0.0", default-features = false, features = ["p2"] }
 anyhow = "1"
 rable = "0.2.2"

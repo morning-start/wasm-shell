@@ -28,14 +28,19 @@ $witBindgen = Resolve-Tool "wit-bindgen" (Join-Path $env:USERPROFILE ".cargo/bin
 $wasmTools = Resolve-Tool "wasm-tools" (Join-Path $env:USERPROFILE ".cargo/bin/wasm-tools.exe")
 
 # WIT is owned by the workspace root; the per-module copy is a build input.
+# Modules that need WASI declare it in world.txt (e.g. "shell-guest").
+$world = "shell-module"
+$worldFile = Join-Path $moduleDir "world.txt"
+if (Test-Path $worldFile) { $world = (Get-Content $worldFile -Raw).Trim() }
+
 $witDir = Join-Path $moduleDir "wit"
-New-Item -ItemType Directory -Force -Path $witDir | Out-Null
-Copy-Item (Join-Path $root "wit/*.wit") $witDir -Force
+Remove-Item -Recurse -Force $witDir -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $root "wit") $moduleDir -Recurse -Force
 
 Push-Location $moduleDir
 try {
     Write-Host "==> wit-bindgen moonbit"
-    & $witBindgen moonbit wit --out-dir . --project-name $Name --derive-eq --derive-debug --derive-error
+    & $witBindgen moonbit wit --out-dir . --project-name $Name -w $world --derive-eq --derive-debug --derive-error
     if ($LASTEXITCODE -ne 0) { throw "wit-bindgen failed with exit code $LASTEXITCODE" }
 
     # wit-bindgen rewrites the generated package files on every run, so the
@@ -43,12 +48,17 @@ try {
     Get-ChildItem (Join-Path $moduleDir "gen/interface") -Recurse -Filter moon.pkg -ErrorAction SilentlyContinue |
         ForEach-Object {
             $text = [System.IO.File]::ReadAllText($_.FullName)
-            if ($text -notmatch "encoding/utf8") {
-                $header = "import {" + [Environment]::NewLine +
-                    '  "moonbitlang/core/encoding/utf8" @utf8,' + [Environment]::NewLine +
-                    "}" + [Environment]::NewLine + [Environment]::NewLine
-                [System.IO.File]::WriteAllText($_.FullName, $header + $text)
+            if ($text -match "encoding/utf8") { return }
+
+            $lines = @("import {")
+            if ($world -eq "shell-guest") {
+                $lines += '  "' + $Name + '/interface/wasi/filesystem/preopens" @preopens,'
+                $lines += '  "' + $Name + '/interface/wasi/filesystem/types" @types,'
             }
+            $lines += '  "moonbitlang/core/encoding/utf8" @utf8,'
+            $lines += "}"
+            $header = ($lines -join [Environment]::NewLine) + [Environment]::NewLine + [Environment]::NewLine
+            [System.IO.File]::WriteAllText($_.FullName, $header + $text)
         }
 
     Write-Host "==> moon build --target wasm --release"
@@ -60,7 +70,7 @@ try {
 
     # MoonBit strings are UTF-16; the embed step inserts the transcoding.
     Write-Host "==> wasm-tools component embed --encoding utf16"
-    & $wasmTools component embed wit $core --encoding utf16 -o "$Name.core.wasm"
+    & $wasmTools component embed wit $core -w $world --encoding utf16 -o "$Name.core.wasm"
     if ($LASTEXITCODE -ne 0) { throw "component embed failed" }
 
     Write-Host "==> wasm-tools component new"

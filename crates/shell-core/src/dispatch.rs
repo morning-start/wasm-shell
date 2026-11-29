@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use wasmtime::Engine;
 
 use crate::parse::{self, ParseError, Pipeline, SimpleCommand};
-use crate::{CommandOutput, Module};
+use crate::{CommandOutput, Module, Sandbox};
 
 /// Errors that map to shell exit codes (see docs/05-compatibility.md).
 #[derive(Debug)]
@@ -51,12 +51,17 @@ impl From<ParseError> for ShellError {
 /// Command name -> component path, discovered from a modules directory.
 pub struct Registry {
     engine: Engine,
+    sandbox: Sandbox,
     entries: BTreeMap<String, PathBuf>,
 }
 
 impl Registry {
     /// Scan `dir` for `<name>/<name>.component.wasm` or `<name>.component.wasm`.
-    pub fn discover(engine: Engine, dir: impl AsRef<Path>) -> anyhow::Result<Self> {
+    pub fn discover(
+        engine: Engine,
+        dir: impl AsRef<Path>,
+        sandbox: Sandbox,
+    ) -> anyhow::Result<Self> {
         let dir = dir.as_ref();
         let mut entries = BTreeMap::new();
 
@@ -81,11 +86,19 @@ impl Registry {
             }
         }
 
-        Ok(Self { engine, entries })
+        Ok(Self {
+            engine,
+            sandbox,
+            entries,
+        })
     }
 
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    pub fn sandbox(&self) -> &Sandbox {
+        &self.sandbox
     }
 
     pub fn commands(&self) -> impl Iterator<Item = &str> {
@@ -112,7 +125,7 @@ impl Registry {
         })?;
 
         module
-            .exec(&self.engine, &command.argv, stdin)
+            .exec(&self.engine, &command.argv, stdin, &self.sandbox)
             .map_err(|source| ShellError::Module {
                 command: name.clone(),
                 source,
@@ -144,7 +157,6 @@ impl Registry {
             }
         }
 
-        // A pipeline always has at least one command (enforced by the parser).
         Ok(CommandOutput {
             stdout: Vec::new(),
             stderr,

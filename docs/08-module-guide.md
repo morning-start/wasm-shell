@@ -30,6 +30,17 @@ modules/<name>/
 - 目录名 = 命令名，小写、无空格；避免与 Bash 内建冲突（`cd`、`export` 等由宿主实现，不做成模块）。
 - 一个模块只做一件事；需要组合时由管道/调度完成，不在模块里内建别的命令。
 
+## 需要 WASI 的模块
+
+默认 world 是 `shell-module`（只导出 `command`）。要读文件时：
+
+1. 在模块目录放 `world.txt`，内容为 `shell-guest`；
+2. 根 `wit/` 的 `shell-guest` world 声明 `wasi:filesystem/types@0.2.12`、`preopens`、`io/streams`；`wit/deps/` 里放对应版本的 WASI WIT（当前从 wasmtime v51 取）；
+3. 构建脚本会按 world 调 `wit-bindgen -w`，并把 `@preopens`/`@types`/`@utf8` 注入生成包的 `moon.pkg`；
+4. 模块里用 `@preopens.get_directories()` 拿到 preopen，再用 `Descriptor::open_at`/`read`；路径相对 guest 的 `.`。
+
+宿主每次调用只给**只读 cwd**；绝对路径和 `..` 越界会被拒绝，模块要把 `ErrorCode` 转成 stderr + 非零退出码，而不是 `Err(...)`。WASI 版本必须与 wasmtime-wasi 一致（0.2.12），换版本需要同时换 `wit/deps` 和宿主依赖。
+
 ## 新建一个 MoonBit 模块
 
 仓库里的 `echo` 就是按下面步骤建的，可以对照 [modules/echo](../modules/echo/) 看结果：
@@ -97,7 +108,7 @@ pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
 
 | 模块 | 实测 | 预算 |
 | --- | --- | --- |
-| `cat`（最小实现） | 12,157 B | < 50 KB |
+| `cat`（含 WASI fs） | 19,407 B | < 50 KB |
 | `echo` | 12,123 B | < 50 KB |
 | 基础文本模块 | — | < 100 KB |
 | 含正则/网络 | — | 单独评估 |

@@ -1,6 +1,6 @@
 # Shell 命令契约
 
-> 状态：草案 v0.2 · 适用阶段：一 · 契约真源：[wit/shell.wit](../wit/shell.wit)
+> 状态：草案 v0.3 · 适用阶段：一 · 契约真源：[wit/shell.wit](../wit/shell.wit) · 最后更新：2026-11-29
 
 ## 现状
 
@@ -19,9 +19,17 @@ interface command {
 world shell-module {
     export command;
 }
+
+// 需要文件系统的模块用这个 world；宿主侧的 shell-module 保持不变。
+world shell-guest {
+    import wasi:filesystem/types@0.2.12;
+    import wasi:filesystem/preopens@0.2.12;
+    import wasi:io/streams@0.2.12;
+    export command;
+}
 ```
 
-任何导出 `local:shell/command` 的组件，都是一个可被调度的命令。当前实现：`cat`、`echo`（注册表按 `modules/<name>/<name>.component.wasm` 发现）。
+任何导出 `local:shell/command` 的组件，都是一个可被调度的命令。当前实现：`cat`、`echo`（注册表按 `modules/<name>/<name>.component.wasm` 发现）。`cat` 使用 `shell-guest` world，通过 WASI filesystem 读文件。
 
 ## 语义约定（v0.2）
 
@@ -49,14 +57,25 @@ world shell-module {
 
 中间结果全部缓冲在宿主内存里，没有 OS pipe，也没有流式背压。这是阶段一的已知限制，长输出会占内存。
 
+## WASI 导入与沙箱（v0.3 起）
+
+模块要读文件，import 的是标准 WASI（当前 0.2.12），不是自定义文件接口。宿主在每次调用时构造独立的 WASI 上下文：
+
+- `WasiCtxBuilder::preopened_dir(cwd, ".", FsPerms::ReadOnly)`：只有会话 cwd 一个只读 preopen；
+- 没有环境变量、没有网络、没有写权限；
+- 宿主 `Linker` 用 `wasmtime_wasi::p2::add_to_linker_sync` 提供 `wasi:filesystem`、`wasi:io`、`wasi:cli` 等实现；
+- guest 内的 `.` 是宿主 cwd；绝对路径与 `..` 越界由 wasmtime 的路径解析拒绝，模块拿到 `NOT_PERMITTED`，自行转成 stderr + 非零退出码。
+
+宿主 bindgen 仍然只针对 export-only 的 `shell-module` world；WASI 导入由 linker 提供，因此宿主契约里不出现 WASI 细节。WASI 版本必须与 wasmtime-wasi 对齐（当前 0.2.12），否则组件无法实例化。
+
 ## 调用时序
 
-1. 宿主 `Linker` 就绪（当前世界无 import，空 Linker 即可）；
-2. `Store::new`，挂 `ShellState`（未来放 cwd/env/stdio 能力）；
-3. `ShellModule::instantiate` → 类型检查导出；
+1. 宿主 `Linker` 就绪：`wasmtime_wasi::p2::add_to_linker_sync` 注册 WASI 实现；
+2. `Store::new`，挂 `ShellState { WasiCtx, ResourceTable }`（cwd 以只读 preopen 注入）；
+3. `ShellModule::instantiate` → 类型检查导出（组件可以 import WASI，linker 已有定义）；
 4. `local_shell_command().call_exec(store, argv, stdin)`；
 5. 读取 `CommandOutput`，写回管道/终端；
-6. Store 丢弃，实例销毁。
+6. Store 丢弃，实例与文件句柄一起销毁。
 
 每次调用都是新 Store：模块不能假设跨调用的内存状态会被保留。
 
@@ -68,7 +87,7 @@ world shell-module {
 | 二进制输出 | `stdout`/`stderr` 改为 `list<u8>` | 一 | **已实现（v0.2）** |
 | cwd | 加参数 `cwd: string`，或 world import 宿主函数 | 一 | 计划 |
 | env | 加 `env: list<tuple<string,string>>` | 一 | 计划 |
-| 文件系统 | WASI preopen + 能力清单 | 一/二 | 下一步 |
+| 文件系统 | WASI preopen + 能力清单 | 一/二 | **已实现（v0.3，只读 cwd）** |
 | 流式输出 | WASI 0.3 `stream`/`future`，或分块 `write` 调用 | 三 | 待评估 |
 | 取消 | 宿主 epoch/fuel 中断，或 WIT `cancel` | 三 | 待评估 |
 
@@ -95,6 +114,7 @@ world shell-module {
 wasm-tools component wit modules/cat/cat.component.wasm
 cargo run -q -p shell-cli -- -c "echo hello | cat"
 # hello
+cargo run -q -p shell-cli -- -c "cat README.md"      # 读真实文件
+cargo run -q -p shell-cli -- -c "cat ../outside.txt"  # permission denied, exit 1
 cargo run -q -p shell-cli -- modules/cat/cat.component.wasm hello.txt
-# cat (wasm) received 2 args
 ```

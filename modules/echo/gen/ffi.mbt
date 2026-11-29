@@ -40,13 +40,13 @@ extern "wasm" fn mbt_ffi_free(position : Int) =
 
 ///|
 #doc(hidden)
-pub fn wasmExportExecPostReturn(p0 : Int) -> Unit {
-      @command.wasmExportExecPostReturn(p0)
+pub fn wasmExportExec(p0 : Int, p1 : Int, p2 : Int, p3 : Int) -> Int {
+      @command.wasmExportExec(p0, p1, p2, p3)
 }
 
 ///|
 #doc(hidden)
-pub fn wasmExportExec(p0 : Int, p1 : Int, p2 : Int, p3 : Int) -> Int {
-      @command.wasmExportExec(p0, p1, p2, p3)
+pub fn wasmExportExecPostReturn(p0 : Int) -> Unit {
+      @command.wasmExportExecPostReturn(p0)
 }
 

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
-use shell_core::Registry;
+use shell_core::{Registry, Sandbox};
 
 enum Mode {
     /// Legacy: run one component directly.
@@ -68,22 +68,24 @@ fn parse_args() -> Result<Cli> {
 
 fn run(cli: Cli) -> Result<u8> {
     let engine = shell_core::engine()?;
+    let cwd = std::env::current_dir().context("reading current directory")?;
+    let sandbox = Sandbox::read_only(cwd);
 
     match cli.mode {
         Mode::Component { path, args } => {
-            let output = shell_core::run(&engine, &path, &args, &[])?;
+            let output = shell_core::run(&engine, &path, &args, &[], &sandbox)?;
             write_output(&output)?;
             Ok(clamp_exit(output.exit_code))
         }
         Mode::List => {
-            let registry = Registry::discover(engine, &cli.modules)?;
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
             for command in registry.commands() {
                 println!("{command}");
             }
             Ok(0)
         }
         Mode::Command(line) => {
-            let registry = Registry::discover(engine, &cli.modules)?;
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
             match registry.run_line(&line, &[]) {
                 Ok(output) => {
                     write_output(&output)?;

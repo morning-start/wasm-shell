@@ -10,12 +10,13 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
+use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 pub mod dispatch;
 pub mod parse;
 
 wasmtime::component::bindgen!({
-    path: "../../wit/shell.wit",
+    path: "../../wit",
     world: "shell-module",
 });
 
@@ -24,6 +25,25 @@ wasmtime::component::bindgen!({
 pub use crate::exports::local::shell::command::CommandOutput;
 pub use dispatch::{Registry, ShellError};
 
+/// What the sandbox grants to one module invocation.
+///
+/// Phase 1 is deliberately narrow: a single read-only preopen of the session
+/// cwd, mounted in the guest as `.`. No env, no network, no writes.
+#[derive(Debug, Clone)]
+pub struct Sandbox {
+    pub cwd: PathBuf,
+    pub read_only: bool,
+}
+
+impl Sandbox {
+    pub fn read_only(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            cwd: cwd.into(),
+            read_only: true,
+        }
+    }
+}
+
 /// Create the Wasmtime engine the shell runs modules in.
 pub fn engine() -> Result<Engine> {
     let mut config = wasmtime::Config::new();
@@ -31,10 +51,41 @@ pub fn engine() -> Result<Engine> {
     Engine::new(&config).map_err(|err| anyhow::anyhow!("creating wasmtime engine: {err}"))
 }
 
-/// Per-invocation store state. Today it is empty; cwd, env and host-provided
-/// capabilities will live here.
-#[derive(Default)]
-pub struct ShellState {}
+/// Per-invocation store state: WASI context (preopens, stdio, clocks) plus
+/// the resource table WASI uses for guest-owned handles.
+pub struct ShellState {
+    ctx: WasiCtx,
+    table: ResourceTable,
+}
+
+impl WasiView for ShellState {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.ctx,
+            table: &mut self.table,
+        }
+    }
+}
+
+fn wasi_ctx(sandbox: &Sandbox) -> Result<WasiCtx> {
+    let mut builder = WasiCtxBuilder::new();
+    let perms = if sandbox.read_only {
+        FsPerms::ReadOnly
+    } else {
+        FsPerms::ReadWrite
+    };
+    builder
+        .preopened_dir(&sandbox.cwd, ".", perms)
+        .map_err(|err| anyhow::anyhow!("preopening {}: {err}", sandbox.cwd.display()))?;
+    Ok(builder.build())
+}
+
+fn wasi_linker(engine: &Engine) -> Result<Linker<ShellState>> {
+    let mut linker = Linker::<ShellState>::new(engine);
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
+        .map_err(|err| anyhow::anyhow!("adding WASI to the linker: {err}"))?;
+    Ok(linker)
+}
 
 /// A loaded command module.
 pub struct Module {
@@ -61,10 +112,23 @@ impl Module {
     /// Instantiate the module in a fresh store and call `exec`.
     ///
     /// `argv` is the full argument vector (`argv[0]` = program name);
-    /// `stdin` is the upstream pipeline data.
-    pub fn exec(&self, engine: &Engine, argv: &[String], stdin: &[u8]) -> Result<CommandOutput> {
-        let linker = Linker::<ShellState>::new(engine);
-        let mut store = Store::new(engine, ShellState::default());
+    /// `stdin` is the upstream pipeline data; `sandbox` decides what the
+    /// module can reach.
+    pub fn exec(
+        &self,
+        engine: &Engine,
+        argv: &[String],
+        stdin: &[u8],
+        sandbox: &Sandbox,
+    ) -> Result<CommandOutput> {
+        let linker = wasi_linker(engine)?;
+        let mut store = Store::new(
+            engine,
+            ShellState {
+                ctx: wasi_ctx(sandbox)?,
+                table: ResourceTable::new(),
+            },
+        );
         let bindings = ShellModule::instantiate(&mut store, &self.component, &linker)
             .map_err(|err| anyhow::anyhow!("instantiating {}: {err}", self.path.display()))?;
 
@@ -90,16 +154,17 @@ pub fn program_name(component: &Path) -> String {
 }
 
 /// Convenience used by the CLI and integration tests: load `component`, call
-/// it with `[program_name, args...]` and `stdin`.
+/// it with `[program_name, args...]`, `stdin` and `sandbox`.
 pub fn run(
     engine: &Engine,
     component: impl AsRef<Path>,
     args: &[String],
     stdin: &[u8],
+    sandbox: &Sandbox,
 ) -> Result<CommandOutput> {
     let path = component.as_ref();
     let mut argv = Vec::with_capacity(args.len() + 1);
     argv.push(program_name(path));
     argv.extend(args.iter().cloned());
-    Module::load(engine, path)?.exec(engine, &argv, stdin)
+    Module::load(engine, path)?.exec(engine, &argv, stdin, sandbox)
 }

@@ -1,4 +1,6 @@
 import {
+  "cat/interface/wasi/filesystem/preopens" @preopens,
+  "cat/interface/wasi/filesystem/types" @types,
   "moonbitlang/core/encoding/utf8" @utf8,
 }
 

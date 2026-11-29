@@ -20,6 +20,17 @@ interface command {
     exec: func(args: list<string>, stdin: list<u8>) -> result<command-output, string>;
 }
 
+/// Host-facing world: only the export matters. WASI imports are supplied to
+/// the linker by wasmtime-wasi, so the host world stays small.
 world shell-module {
+    export command;
+}
+
+/// Guest-facing world for modules that need the filesystem. The extra imports
+/// are declared here (and only here) so the host does not have to model them.
+world shell-guest {
+    import wasi:filesystem/types@0.2.12;
+    import wasi:filesystem/preopens@0.2.12;
+    import wasi:io/streams@0.2.12;
     export command;
 }
