@@ -87,3 +87,7 @@ wasm-shell/
 1. 扩展执行器：管道（需要 stdin 契约）、重定向、变量展开；
 2. 补 `ls`/`grep` 模块与 REPL / 脚本文件入口；
 3. `ShellState` 接入 cwd/env，Windows 平台层第一版。
+
+## License
+
+[MIT](LICENSE) © 2026 morning-start
