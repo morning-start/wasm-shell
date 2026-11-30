@@ -122,6 +122,22 @@ pub fn expand_fields(
         .collect())
 }
 
+fn positional_count(vars: &Vars) -> usize {
+    (1..=9)
+        .filter(|index| vars.get(&index.to_string()).is_some())
+        .count()
+}
+
+fn positional_join(vars: &Vars) -> String {
+    let mut values = Vec::new();
+    for index in 1..=9 {
+        if let Some(value) = vars.get(&index.to_string()) {
+            values.push(value.to_string());
+        }
+    }
+    values.join(" ")
+}
+
 /// Expand one raw word. Command substitution is rejected because no
 /// executor is available.
 pub fn expand_word(raw: &str, vars: &Vars, last_status: u32) -> Result<String, ExpandError> {
@@ -251,6 +267,14 @@ fn expand_dollar(
     }
 
     match chars[i] {
+        '#' => {
+            out.push_str(&positional_count(vars).to_string());
+            Ok(i + 1)
+        }
+        '@' | '*' => {
+            out.push_str(&positional_join(vars));
+            Ok(i + 1)
+        }
         '(' => {
             let start = i + 1;
             let mut j = start;

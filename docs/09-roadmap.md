@@ -54,9 +54,10 @@
 - `/dev/null` 跨平台映射；GitHub Actions Windows/Linux 矩阵（fmt、test、release build）；
 - REPL 多行续行（关键字/管道/`&&` 未闭合时继续读入）；
 - 与 bash 的差分测试骨架（bash 不存在时自动 skip）；
+- `$#`、`$@`/`$*`（空格拼接）支持；
 - `--root <dir>` 可配置只读根；
 - `shell-cli -c` 与 `-l` 两个入口；
-- 81 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分）。
+- 82 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数）。
 
 | 工作项 | 状态 | 验收 |
 | --- | --- | --- |

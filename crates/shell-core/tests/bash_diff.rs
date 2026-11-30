@@ -2,8 +2,8 @@
 //! bash is not available on PATH.
 
 use std::fs;
-use std::path::PathBuf;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use shell_core::{Access, Mount, Sandbox};
