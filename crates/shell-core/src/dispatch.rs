@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use wasmtime::Engine;
 
-use crate::parse::{self, ParseError, Pipeline, SimpleCommand};
+use crate::parse::{self, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand};
 use crate::{CommandOutput, Module, Sandbox};
 
 /// Errors that map to shell exit codes (see docs/05-compatibility.md).
@@ -18,6 +20,7 @@ pub enum ShellError {
         command: String,
         source: anyhow::Error,
     },
+    Redirect(String),
 }
 
 impl ShellError {
@@ -26,6 +29,7 @@ impl ShellError {
             ShellError::Parse(_) => 2,
             ShellError::NotFound(_) => 127,
             ShellError::Module { .. } => 70,
+            ShellError::Redirect(_) => 1,
         }
     }
 }
@@ -36,6 +40,7 @@ impl fmt::Display for ShellError {
             ShellError::Parse(err) => write!(f, "{err}"),
             ShellError::NotFound(command) => write!(f, "{command}: command not found"),
             ShellError::Module { command, source } => write!(f, "{command}: {source}"),
+            ShellError::Redirect(message) => write!(f, "{message}"),
         }
     }
 }
@@ -46,6 +51,108 @@ impl From<ParseError> for ShellError {
     fn from(err: ParseError) -> Self {
         ShellError::Parse(err)
     }
+}
+
+/// File targets for one command's redirections, resolved against the sandbox.
+#[derive(Default)]
+struct RedirectPlan {
+    stdin: Option<PathBuf>,
+    stdout: Option<(PathBuf, bool)>,
+    stderr: Option<(PathBuf, bool)>,
+    merge_stderr_into_stdout: bool,
+    merge_stdout_into_stderr: bool,
+}
+
+impl RedirectPlan {
+    fn build(redirects: &[Redirect], sandbox: &Sandbox) -> anyhow::Result<Self> {
+        let mut plan = Self::default();
+
+        for redirect in redirects {
+            match redirect.op {
+                RedirectOp::Read => {
+                    plan.stdin = Some(sandbox.resolve_host(&redirect.target, false)?);
+                }
+                RedirectOp::Write | RedirectOp::Append => {
+                    let append = redirect.op == RedirectOp::Append;
+                    let path = sandbox.resolve_host(&redirect.target, true)?;
+                    match redirect.fd {
+                        1 => {
+                            plan.stdout = Some((path, append));
+                            plan.merge_stderr_into_stdout = false;
+                        }
+                        2 => {
+                            plan.stderr = Some((path, append));
+                            plan.merge_stdout_into_stderr = false;
+                        }
+                        _ => anyhow::bail!("redirection on fd {}", redirect.fd),
+                    }
+                }
+                RedirectOp::Dup => match (redirect.fd, redirect.target.as_str()) {
+                    (2, "1") => {
+                        plan.stderr = None;
+                        plan.merge_stderr_into_stdout = true;
+                        plan.merge_stdout_into_stderr = false;
+                    }
+                    (1, "2") => {
+                        plan.stdout = None;
+                        plan.merge_stdout_into_stderr = true;
+                        plan.merge_stderr_into_stdout = false;
+                    }
+                    _ => anyhow::bail!("unsupported dup: {}>&{}", redirect.fd, redirect.target),
+                },
+            }
+        }
+
+        Ok(plan)
+    }
+
+    fn read_stdin(&self, stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
+        match &self.stdin {
+            Some(path) => {
+                std::fs::read(path).map_err(|err| anyhow::anyhow!("{}: {err}", path.display()))
+            }
+            None => Ok(stdin.to_vec()),
+        }
+    }
+
+    fn open_outputs(&self) -> anyhow::Result<(Option<File>, Option<File>)> {
+        let stdout = self
+            .stdout
+            .as_ref()
+            .map(|(path, append)| open_output(path, *append))
+            .transpose()?;
+        let stderr = self
+            .stderr
+            .as_ref()
+            .map(|(path, append)| open_output(path, *append))
+            .transpose()?;
+        Ok((stdout, stderr))
+    }
+
+    fn apply(&self, mut output: CommandOutput) -> anyhow::Result<CommandOutput> {
+        if self.merge_stderr_into_stdout {
+            output.stdout.extend_from_slice(&output.stderr);
+            output.stderr.clear();
+        }
+        if self.merge_stdout_into_stderr {
+            output.stderr.extend_from_slice(&output.stdout);
+            output.stdout.clear();
+        }
+        Ok(output)
+    }
+}
+
+fn open_output(path: &Path, append: bool) -> anyhow::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).write(true);
+    if append {
+        options.append(true);
+    } else {
+        options.truncate(true);
+    }
+    options
+        .open(path)
+        .map_err(|err| anyhow::anyhow!("{}: {err}", path.display()))
 }
 
 /// Command name -> component path, discovered from a modules directory.
@@ -109,8 +216,17 @@ impl Registry {
         self.entries.get(command).map(PathBuf::as_path)
     }
 
-    /// Execute one simple command with the given stdin.
+    /// Execute one simple command, applying its redirections.
     pub fn exec(&self, command: &SimpleCommand, stdin: &[u8]) -> Result<CommandOutput, ShellError> {
+        let plan = RedirectPlan::build(&command.redirects, &self.sandbox)
+            .map_err(|err| ShellError::Redirect(err.to_string()))?;
+        let stdin = plan
+            .read_stdin(stdin)
+            .map_err(|err| ShellError::Redirect(err.to_string()))?;
+        let (mut stdout_file, mut stderr_file) = plan
+            .open_outputs()
+            .map_err(|err| ShellError::Redirect(err.to_string()))?;
+
         let name = command
             .argv
             .first()
@@ -124,12 +240,32 @@ impl Registry {
             source,
         })?;
 
-        module
-            .exec(&self.engine, &command.argv, stdin, &self.sandbox)
+        let output = module
+            .exec(&self.engine, &command.argv, &stdin, &self.sandbox)
             .map_err(|source| ShellError::Module {
                 command: name.clone(),
                 source,
-            })
+            })?;
+        let mut output = plan
+            .apply(output)
+            .map_err(|err| ShellError::Redirect(err.to_string()))?;
+
+        if let Some(file) = stdout_file.as_mut() {
+            file.write_all(&output.stdout)
+                .map_err(|err| ShellError::Redirect(err.to_string()))?;
+            file.flush()
+                .map_err(|err| ShellError::Redirect(err.to_string()))?;
+            output.stdout.clear();
+        }
+        if let Some(file) = stderr_file.as_mut() {
+            file.write_all(&output.stderr)
+                .map_err(|err| ShellError::Redirect(err.to_string()))?;
+            file.flush()
+                .map_err(|err| ShellError::Redirect(err.to_string()))?;
+            output.stderr.clear();
+        }
+
+        Ok(output)
     }
 
     /// Run one pipeline: feed each command's stdout into the next command's

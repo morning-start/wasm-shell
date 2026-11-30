@@ -68,6 +68,8 @@ world shell-guest {
 
 宿主 bindgen 仍然只针对 export-only 的 `shell-module` world；WASI 导入由 linker 提供，因此宿主契约里不出现 WASI 细节。WASI 版本必须与 wasmtime-wasi 对齐（当前 0.2.12），否则组件无法实例化。
 
+重定向不改变契约：宿主按 `SimpleCommand.redirects` 打开文件，把 stdin/stdout/stderr 接好再调用模块。写文件要求目标挂载是 `:rw`，否则在调用模块前就以退出码 1 拒绝；路径先 canonicalize，再校验仍在挂载根内。
+
 ## 调用时序
 
 1. 宿主 `Linker` 就绪：`wasmtime_wasi::p2::add_to_linker_sync` 注册 WASI 实现；

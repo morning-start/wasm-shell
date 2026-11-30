@@ -9,11 +9,29 @@ use std::fmt;
 
 use rable::{Node, NodeKind, PipeSep};
 
+/// One redirection attached to a simple command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redirect {
+    pub fd: u32,
+    pub op: RedirectOp,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedirectOp {
+    Read,
+    Write,
+    Append,
+    /// `2>&1`: send fd `fd` to the fd named by `target`.
+    Dup,
+}
+
 /// A command that can be dispatched to a module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimpleCommand {
     /// Full argv; `argv[0]` is the program name.
     pub argv: Vec<String>,
+    pub redirects: Vec<Redirect>,
 }
 
 /// A pipeline: one or more commands connected by `|`.
@@ -101,9 +119,6 @@ fn simple_command(node: &Node) -> Result<SimpleCommand, ParseError> {
             if !assignments.is_empty() {
                 return Err(ParseError::Unsupported("variable assignment".into()));
             }
-            if !redirects.is_empty() {
-                return Err(ParseError::Unsupported("redirection".into()));
-            }
             if words.is_empty() {
                 return Err(ParseError::Empty);
             }
@@ -111,12 +126,123 @@ fn simple_command(node: &Node) -> Result<SimpleCommand, ParseError> {
             for word in words {
                 argv.push(word_to_arg(word)?);
             }
-            Ok(SimpleCommand { argv })
+            Ok(SimpleCommand {
+                argv,
+                redirects: parse_redirects(redirects)?,
+            })
         }
         other => Err(ParseError::Unsupported(format!(
             "this construct in a pipeline ({})",
             node_kind_name(other)
         ))),
+    }
+}
+
+fn parse_redirects(nodes: &[Node]) -> Result<Vec<Redirect>, ParseError> {
+    let mut out = Vec::with_capacity(nodes.len());
+
+    for node in nodes {
+        let NodeKind::Redirect {
+            op,
+            target,
+            fd,
+            varfd,
+        } = &node.kind
+        else {
+            return Err(ParseError::Unsupported(
+                "non-redirect node in a redirect list".into(),
+            ));
+        };
+        if varfd.is_some() {
+            return Err(ParseError::Unsupported("{name}> redirects".into()));
+        }
+
+        let target = redirect_target(target)?;
+        let fd = if *fd < 0 { default_fd(op) } else { *fd as u32 };
+
+        match op.as_str() {
+            "<" => {
+                if fd != 0 {
+                    return Err(ParseError::Unsupported(
+                        "input redirect on non-zero fd".into(),
+                    ));
+                }
+                out.push(Redirect {
+                    fd,
+                    op: RedirectOp::Read,
+                    target,
+                });
+            }
+            ">" | ">|" => {
+                if fd != 1 && fd != 2 {
+                    return Err(ParseError::Unsupported(format!("redirect on fd {fd}")));
+                }
+                out.push(Redirect {
+                    fd,
+                    op: RedirectOp::Write,
+                    target,
+                });
+            }
+            ">>" => {
+                if fd != 1 && fd != 2 {
+                    return Err(ParseError::Unsupported(format!("redirect on fd {fd}")));
+                }
+                out.push(Redirect {
+                    fd,
+                    op: RedirectOp::Append,
+                    target,
+                });
+            }
+            ">&" => {
+                if target != "1" && target != "2" {
+                    return Err(ParseError::Unsupported(
+                        "dup redirect target must be 1 or 2".into(),
+                    ));
+                }
+                out.push(Redirect {
+                    fd,
+                    op: RedirectOp::Dup,
+                    target,
+                });
+            }
+            "&>" | "&>>" => {
+                let op = if op == "&>" {
+                    RedirectOp::Write
+                } else {
+                    RedirectOp::Append
+                };
+                out.push(Redirect {
+                    fd: 1,
+                    op,
+                    target: target.clone(),
+                });
+                out.push(Redirect { fd: 2, op, target });
+            }
+            _ => {
+                return Err(ParseError::Unsupported(format!(
+                    "redirection operator '{op}'"
+                )))
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+fn redirect_target(node: &Node) -> Result<String, ParseError> {
+    match &node.kind {
+        NodeKind::WordLiteral { value } => Ok(value.clone()),
+        NodeKind::Word { .. } => word_to_arg(node),
+        _ => Err(ParseError::Unsupported(
+            "non-word redirection target".into(),
+        )),
+    }
+}
+
+fn default_fd(op: &str) -> u32 {
+    match op {
+        "<" | "<>" => 0,
+        _ => 1,
     }
 }
 
@@ -254,11 +380,24 @@ mod tests {
     }
 
     #[test]
-    fn rejects_redirection() {
-        assert!(matches!(
-            parse_line("cat a > out.txt"),
-            Err(ParseError::Unsupported(_))
-        ));
+    fn parses_redirections() {
+        let command = parse_line("echo hi > out.txt").expect("parses");
+        let redirect = &command[0].commands[0].redirects[0];
+        assert_eq!(redirect.fd, 1);
+        assert_eq!(redirect.op, RedirectOp::Write);
+        assert_eq!(redirect.target, "out.txt");
+
+        let command = parse_line("grep x f 2>&1").expect("parses");
+        let redirect = &command[0].commands[0].redirects[0];
+        assert_eq!(redirect.fd, 2);
+        assert_eq!(redirect.op, RedirectOp::Dup);
+        assert_eq!(redirect.target, "1");
+
+        let command = parse_line("cat < in.txt").expect("parses");
+        assert_eq!(command[0].commands[0].redirects[0].op, RedirectOp::Read);
+
+        let command = parse_line("cat a &> both.txt").expect("parses");
+        assert_eq!(command[0].commands[0].redirects.len(), 2);
     }
 
     #[test]

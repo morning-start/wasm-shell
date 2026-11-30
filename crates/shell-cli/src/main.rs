@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
-use shell_core::{Registry, Sandbox};
+use shell_core::{Access, Mount, Registry, Sandbox};
 
 enum Mode {
     /// Legacy: run one component directly.
@@ -17,6 +17,8 @@ enum Mode {
 struct Cli {
     modules: PathBuf,
     root: PathBuf,
+    root_writable: bool,
+    allow: Vec<Mount>,
     mode: Mode,
 }
 
@@ -34,6 +36,8 @@ fn parse_args() -> Result<Cli> {
     let mut argv = std::env::args().skip(1).peekable();
     let mut modules = PathBuf::from("modules");
     let mut root = PathBuf::from(".");
+    let mut root_writable = false;
+    let mut allow: Vec<Mount> = Vec::new();
     let mut mode = None;
 
     while let Some(arg) = argv.next() {
@@ -58,6 +62,11 @@ fn parse_args() -> Result<Cli> {
             "--root" => {
                 root = PathBuf::from(argv.next().context("--root requires a directory")?);
             }
+            "--write" => root_writable = true,
+            "--allow-dir" => {
+                let spec = argv.next().context("--allow-dir requires a spec")?;
+                allow.push(parse_allow_dir(&spec)?);
+            }
             "-l" | "--list" => mode = Some(Mode::List),
             "-h" | "--help" => {
                 print_usage();
@@ -71,13 +80,25 @@ fn parse_args() -> Result<Cli> {
     Ok(Cli {
         modules,
         root,
+        root_writable,
+        allow,
         mode,
     })
 }
 
 fn run(cli: Cli) -> Result<u8> {
     let engine = shell_core::engine()?;
-    let sandbox = Sandbox::validated(cli.root.clone())?;
+    let mut mounts = vec![Mount {
+        host: cli.root.clone(),
+        guest: ".".to_string(),
+        access: if cli.root_writable {
+            Access::ReadWrite
+        } else {
+            Access::ReadOnly
+        },
+    }];
+    mounts.extend(cli.allow.iter().cloned());
+    let sandbox = Sandbox::new(mounts)?;
 
     match cli.mode {
         Mode::Component { path, args } => {
@@ -134,8 +155,46 @@ USAGE:\n\
 OPTIONS:\n\
   -c <line>          parse and execute one command line\n\
   -m, --modules <d>  modules directory (default: ./modules)\n\
-  --root <dir>       sandbox root exposed to modules (default: .)\n\
+  --root <dir>       sandbox root exposed to modules as \".\" (default: .)\n\
+  --write            make the root mount read-write (default: read-only)\n\
+  --allow-dir <h>[=<guest>][:rw|:ro]\n\
+                     mount an extra directory (repeatable; default /<basename>)\n\
   -l, --list         list registered commands\n\
   -h, --help         show this help"
     );
+}
+
+fn parse_allow_dir(spec: &str) -> Result<Mount> {
+    let (body, access) = if let Some(body) = spec.strip_suffix(":rw") {
+        (body, Access::ReadWrite)
+    } else if let Some(body) = spec.strip_suffix(":ro") {
+        (body, Access::ReadOnly)
+    } else {
+        (spec, Access::ReadOnly)
+    };
+
+    let (host, guest) = match body.split_once('=') {
+        Some((host, guest)) => (host.to_string(), guest.to_string()),
+        None => {
+            let host = body.to_string();
+            let name = PathBuf::from(&host)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.to_string())
+                .filter(|name| !name.is_empty())
+                .with_context(|| {
+                    format!("cannot derive guest name from {host}; use host=/guest")
+                })?;
+            (host, format!("/{name}"))
+        }
+    };
+
+    if guest != "." && !guest.starts_with('/') {
+        bail!("guest path must be \".\" or start with '/': {guest}");
+    }
+    Ok(Mount {
+        host: PathBuf::from(host),
+        guest,
+        access,
+    })
 }

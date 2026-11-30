@@ -29,18 +29,37 @@ pub use dispatch::{Registry, ShellError};
 ///
 /// Phase 1 is deliberately narrow: a single read-only preopen of the session
 /// cwd, mounted in the guest as `.`. No env, no network, no writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    ReadOnly,
+    ReadWrite,
+}
+
+/// One host directory exposed to the guest at a guest path.
+#[derive(Debug, Clone)]
+pub struct Mount {
+    /// Canonical host directory.
+    pub host: PathBuf,
+    /// Guest path: "." for the session root, otherwise an absolute POSIX path
+    /// such as "/data".
+    pub guest: String,
+    pub access: Access,
+}
+
+/// What the sandbox grants to one module invocation.
 #[derive(Debug, Clone)]
 pub struct Sandbox {
-    /// Host directory mounted into the guest as `.`.
-    pub root: PathBuf,
-    pub read_only: bool,
+    pub mounts: Vec<Mount>,
 }
 
 impl Sandbox {
     pub fn read_only(root: impl Into<PathBuf>) -> Self {
         Self {
-            root: root.into(),
-            read_only: true,
+            mounts: vec![Mount {
+                host: root.into(),
+                guest: ".".to_string(),
+                access: Access::ReadOnly,
+            }],
         }
     }
 
@@ -53,11 +72,163 @@ impl Sandbox {
         if !root.is_dir() {
             anyhow::bail!("sandbox root {} is not a directory", root.display());
         }
-        Ok(Self {
-            root,
-            read_only: true,
-        })
+        Ok(Self::read_only(root))
     }
+
+    /// Build a sandbox from mounts, canonicalizing hosts and validating guest
+    /// paths. The "." mount must exist and guest paths must not overlap.
+    pub fn new(mounts: Vec<Mount>) -> Result<Self> {
+        if mounts.is_empty() {
+            anyhow::bail!("sandbox needs at least one mount");
+        }
+
+        let mut seen = std::collections::BTreeSet::new();
+        let mut validated = Vec::with_capacity(mounts.len());
+
+        for mount in mounts {
+            let host = mount
+                .host
+                .canonicalize()
+                .map_err(|err| anyhow::anyhow!("mount {}: {err}", mount.host.display()))?;
+            if !host.is_dir() {
+                anyhow::bail!("mount {} is not a directory", host.display());
+            }
+
+            let guest = mount.guest.trim_end_matches('/').to_string();
+            let guest = if guest.is_empty() {
+                "/".to_string()
+            } else {
+                guest
+            };
+            if guest != "."
+                && (!guest.starts_with('/')
+                    || guest.contains("..")
+                    || guest.contains('\\')
+                    || guest.contains("//"))
+            {
+                anyhow::bail!("invalid guest path: {guest}");
+            }
+            if !seen.insert(guest.clone()) {
+                anyhow::bail!("duplicate guest path: {guest}");
+            }
+
+            validated.push(Mount {
+                host,
+                guest,
+                access: mount.access,
+            });
+        }
+
+        if !validated.iter().any(|mount| mount.guest == ".") {
+            anyhow::bail!("sandbox needs a \".\" (cwd) mount");
+        }
+
+        // Reject overlapping mounts: /data and /data/sub must not coexist.
+        for (index, left) in validated.iter().enumerate() {
+            for right in validated.iter().skip(index + 1) {
+                if overlaps(&left.guest, &right.guest) {
+                    anyhow::bail!(
+                        "overlapping guest mounts: {} and {}",
+                        left.guest,
+                        right.guest
+                    );
+                }
+            }
+        }
+
+        Ok(Self { mounts: validated })
+    }
+
+    pub fn cwd_mount(&self) -> &Mount {
+        self.mounts
+            .iter()
+            .find(|mount| mount.guest == ".")
+            .expect("sandbox always has a cwd mount")
+    }
+
+    fn mount_for(&self, guest_path: &str) -> Result<&Mount> {
+        if guest_path.starts_with('/') {
+            let mut best: Option<&Mount> = None;
+            for mount in &self.mounts {
+                if mount.guest == "." {
+                    continue;
+                }
+                let matches = mount.guest == "/"
+                    || guest_path == mount.guest
+                    || guest_path.starts_with(&format!("{}/", mount.guest));
+                if matches && best.is_none_or(|current| mount.guest.len() > current.guest.len()) {
+                    best = Some(mount);
+                }
+            }
+            best.ok_or_else(|| {
+                anyhow::anyhow!("path is not under any allowed directory: {guest_path}")
+            })
+        } else {
+            Ok(self.cwd_mount())
+        }
+    }
+
+    /// Resolve a guest path to a host path, enforcing mount permissions.
+    pub fn resolve_host(&self, guest_path: &str, need_write: bool) -> Result<PathBuf> {
+        let mount = self.mount_for(guest_path)?;
+        if need_write && mount.access != Access::ReadWrite {
+            anyhow::bail!("permission denied: {} (mount is read-only)", guest_path);
+        }
+
+        let relative = if mount.guest == "." {
+            guest_path
+        } else if guest_path == mount.guest {
+            "."
+        } else if mount.guest == "/" {
+            guest_path.trim_start_matches('/')
+        } else {
+            guest_path
+                .strip_prefix(&format!("{}/", mount.guest))
+                .unwrap_or(guest_path)
+        };
+        let relative = if relative.is_empty() { "." } else { relative };
+
+        let root = &mount.host;
+        let candidate = root.join(relative);
+        let resolved = if candidate.exists() {
+            candidate
+                .canonicalize()
+                .map_err(|err| anyhow::anyhow!("{}: {err}", guest_path))?
+        } else {
+            if !need_write {
+                anyhow::bail!("{}: no such file or directory", guest_path);
+            }
+            let parent = candidate
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("{}: invalid path", guest_path))?;
+            let name = candidate
+                .file_name()
+                .ok_or_else(|| anyhow::anyhow!("{}: invalid path", guest_path))?;
+            let parent = parent
+                .canonicalize()
+                .map_err(|err| anyhow::anyhow!("{}: {err}", guest_path))?;
+            parent.join(name)
+        };
+
+        if !resolved.starts_with(root) {
+            anyhow::bail!("permission denied: {} escapes the sandbox", guest_path);
+        }
+        Ok(resolved)
+    }
+}
+
+fn overlaps(left: &str, right: &str) -> bool {
+    if left == "/" || right == "/" {
+        // "/" shadows every other absolute mount; "." only serves relative
+        // paths, so "/" and "." can coexist.
+        return left != "." && right != ".";
+    }
+    if left == "." || right == "." {
+        return false;
+    }
+    left == right
+        || left.starts_with(&format!("{right}/"))
+        || right.starts_with(&format!("{left}/"))
 }
 
 /// Create the Wasmtime engine the shell runs modules in.
@@ -85,14 +256,15 @@ impl WasiView for ShellState {
 
 fn wasi_ctx(sandbox: &Sandbox) -> Result<WasiCtx> {
     let mut builder = WasiCtxBuilder::new();
-    let perms = if sandbox.read_only {
-        FsPerms::ReadOnly
-    } else {
-        FsPerms::ReadWrite
-    };
-    builder
-        .preopened_dir(&sandbox.root, ".", perms)
-        .map_err(|err| anyhow::anyhow!("preopening {}: {err}", sandbox.root.display()))?;
+    for mount in &sandbox.mounts {
+        let perms = match mount.access {
+            Access::ReadOnly => FsPerms::ReadOnly,
+            Access::ReadWrite => FsPerms::ReadWrite,
+        };
+        builder
+            .preopened_dir(&mount.host, &mount.guest, perms)
+            .map_err(|err| anyhow::anyhow!("preopening {}: {err}", mount.host.display()))?;
+    }
     Ok(builder.build())
 }
 

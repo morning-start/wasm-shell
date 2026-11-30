@@ -112,10 +112,10 @@ pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
 
 | 模块 | 实测 | 预算 |
 | --- | --- | --- |
-| `cat`（含 WASI fs） | 19,407 B | < 50 KB |
+| `cat`（含 WASI fs） | 22,323 B | < 50 KB |
 | `echo` | 12,123 B | < 50 KB |
-| `ls`（WASI 目录遍历） | 27,793 B | < 50 KB |
-| `grep`（含 regexp 引擎） | 205,346 B | < 500 KB |
+| `ls`（WASI 目录遍历） | 30,447 B | < 50 KB |
+| `grep`（含 regexp 引擎） | 206,778 B | < 500 KB |
 | 基础文本模块 | — | < 100 KB |
 | 含正则/网络 | — | 单独评估 |
 
