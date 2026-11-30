@@ -36,7 +36,8 @@ trait Platform {
 - 重定向写文件走宿主 `std::fs`，先 canonicalize 再校验前缀；Windows 保留名/长路径策略仍待平台层。
 - `/dev/null` 已映射到 Windows `NUL`/Unix `/dev/null`，`> /dev/null` 与 `< /dev/null` 可用。
 - 长路径：`canonicalize_host` 在 `canonicalize()` 失败时回退到 `\\?\` / `\\?\UNC\` 扩展前缀，超过 MAX_PATH 的 sandbox root 可用。
-- 尚未做：UNC 路径测试、`/tmp` 映射。
+- `/tmp`：CLI 默认把 OS 临时目录以只读挂载到 guest `/tmp`；需要写时用 `--allow-dir <temp>=/tmp:rw` 覆盖。
+- 尚未做：UNC 路径测试。
 
 ## 路径规则
 

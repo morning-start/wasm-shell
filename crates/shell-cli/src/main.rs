@@ -125,6 +125,15 @@ fn run(cli: Cli) -> Result<u8> {
         },
     }];
     mounts.extend(cli.allow.iter().cloned());
+    // Bash scripts expect /tmp. Expose the OS temp directory read-only by
+    // default; an explicit --allow-dir ...=/tmp can override it (including :rw).
+    if !mounts.iter().any(|mount| mount.guest == "/tmp") {
+        mounts.push(Mount {
+            host: std::env::temp_dir(),
+            guest: "/tmp".to_string(),
+            access: Access::ReadOnly,
+        });
+    }
     let sandbox = Sandbox::new(mounts)?;
     let vars = Vars::from_pairs(cli.env.iter().cloned());
 
