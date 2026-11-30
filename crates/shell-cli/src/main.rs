@@ -94,6 +94,10 @@ fn parse_args() -> Result<Cli> {
             }
             "-l" | "--list" => mode = Some(Mode::List),
             "-i" | "--interactive" => mode = Some(Mode::Repl),
+            "-V" | "--version" => {
+                println!("wasm-shell {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
             "-h" | "--help" => {
                 print_usage();
                 std::process::exit(0);
@@ -269,6 +273,7 @@ OPTIONS:\n\
                      expose one variable to $NAME expansion (repeatable)\n\
   -l, --list         list registered commands\n\
   -i, --interactive  start the REPL\n\
+  -V, --version      print the version\n\
   -h, --help         show this help"
     );
 }

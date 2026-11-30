@@ -4,6 +4,14 @@
 
 **现状：里程碑 1 完成，里程碑 2 进行中。** 已有 `cat`、`echo`、`ls`、`grep` 四个 MoonBit 模块；宿主用 Rable 解析简单命令与管道、按注册表调度，契约 v0.2 用字节流传递 stdin/stdout。`cat`、`ls`、`grep` 通过 WASI preopen 访问真实文件：默认只读 cwd，可用 `--root`、`--allow-dir`/`--write` 配置多挂载与读写权限；重定向（`>`、`>>`、`<`、`2>`、`2>&1`）由宿主执行并受同一套沙箱约束。变量展开支持 `$VAR`、`${VAR}`、`${#VAR}`、`$?` 与赋值，环境变量需用 `--env` 显式放行；命令替换、REPL 尚未支持。计划见 [路线图](docs/09-roadmap.md)。
 
+## release 构建
+
+```bash
+cargo build --release -p shell-cli
+./target/release/shell-cli --version
+./target/release/shell-cli -c "echo hi"
+```
+
 ## 快速开始
 
 前置：Rust、[MoonBit](https://www.moonbitlang.com/download/)、`wit-bindgen-cli`、`wasm-tools`。
