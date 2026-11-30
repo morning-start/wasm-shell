@@ -13,6 +13,7 @@ use wasmtime::{Engine, Store};
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 pub mod dispatch;
+pub mod expand;
 pub mod parse;
 
 wasmtime::component::bindgen!({
@@ -23,7 +24,8 @@ wasmtime::component::bindgen!({
 /// The WIT `command-output` record, re-exported so callers do not need to
 /// know the generated module path.
 pub use crate::exports::local::shell::command::CommandOutput;
-pub use dispatch::{Registry, ShellError};
+pub use dispatch::{Registry, Session, ShellError};
+pub use expand::Vars;
 
 /// What the sandbox grants to one module invocation.
 ///

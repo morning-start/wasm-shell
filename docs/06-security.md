@@ -30,9 +30,10 @@ Agent ──LLM 推理──▶ Agent 宿主 ──能力裁决──┘
 
 - 能力清单（`capabilities.json`）是**申请**，不是授权；运行时只看宿主构造的 WASI ctx。
 - 默认最小授权：Shell 侧只有会话 cwd 的只读 preopen；网络、环境变量、写权限、时钟/随机数一律不授予，除非清单声明且宿主批准。
-- **已实现（v0.2+）**：Shell 侧默认给一个**只读 cwd preopen**（guest 为 `.`）；`--allow-dir` 可追加多个挂载，`--write`/`:rw` 才开放写。没有环境变量、没有网络。模块只能用 WASI filesystem 在这些子树里操作，绝对路径与 `..` 逃逸由 wasmtime 的路径解析拒绝。
+- **已实现（v0.2+）**：Shell 侧默认给一个**只读 cwd preopen**（guest 为 `.`）；`--allow-dir` 可追加多个挂载，`--write`/`:rw` 才开放写。宿主环境变量默认不暴露，`--env` 只放行 shell 侧展开，**不注入模块**；网络仍不授予。
 - 负向用例已固化：`cat ../outside.txt`、`cat C:/Windows/win.ini` 都返回 `permission denied`（退出码 1），不是"碰巧打不开"；`grep secret ../outside.txt` 同样拒绝；只读挂载上的 `> file` 在调用模块前以退出码 1 拒绝。
 - 网络按 host:port 白名单（阶段二）；空数组 = 无 socket 能力；WASI sockets 接口虽被 linker 注册，但没有网络上下文，调用失败。
+- `$VAR` 的展开发生在宿主；值可能进入 argv 并显示在 `ps`/日志里，不要把 `--env` 当作凭据传递通道。
 - 资源上限由宿主强制：fuel / 内存 / 墙钟时间；模块声明的上限只能更小。
 
 ## 威胁与缓解

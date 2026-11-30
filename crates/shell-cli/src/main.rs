@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
-use shell_core::{Access, Mount, Registry, Sandbox};
+use shell_core::{Access, Mount, Registry, Sandbox, Vars};
 
 enum Mode {
     /// Legacy: run one component directly.
@@ -19,6 +19,7 @@ struct Cli {
     root: PathBuf,
     root_writable: bool,
     allow: Vec<Mount>,
+    env: Vec<(String, String)>,
     mode: Mode,
 }
 
@@ -38,6 +39,7 @@ fn parse_args() -> Result<Cli> {
     let mut root = PathBuf::from(".");
     let mut root_writable = false;
     let mut allow: Vec<Mount> = Vec::new();
+    let mut env: Vec<(String, String)> = Vec::new();
     let mut mode = None;
 
     while let Some(arg) = argv.next() {
@@ -67,6 +69,17 @@ fn parse_args() -> Result<Cli> {
                 let spec = argv.next().context("--allow-dir requires a spec")?;
                 allow.push(parse_allow_dir(&spec)?);
             }
+            "--env" => {
+                let spec = argv.next().context("--env requires NAME or NAME=VALUE")?;
+                match spec.split_once('=') {
+                    Some((name, value)) => env.push((name.to_string(), value.to_string())),
+                    None => {
+                        if let Ok(value) = std::env::var(&spec) {
+                            env.push((spec, value));
+                        }
+                    }
+                }
+            }
             "-l" | "--list" => mode = Some(Mode::List),
             "-h" | "--help" => {
                 print_usage();
@@ -82,6 +95,7 @@ fn parse_args() -> Result<Cli> {
         root,
         root_writable,
         allow,
+        env,
         mode,
     })
 }
@@ -99,6 +113,7 @@ fn run(cli: Cli) -> Result<u8> {
     }];
     mounts.extend(cli.allow.iter().cloned());
     let sandbox = Sandbox::new(mounts)?;
+    let vars = Vars::from_pairs(cli.env.iter().cloned());
 
     match cli.mode {
         Mode::Component { path, args } => {
@@ -115,7 +130,7 @@ fn run(cli: Cli) -> Result<u8> {
         }
         Mode::Command(line) => {
             let registry = Registry::discover(engine, &cli.modules, sandbox)?;
-            match registry.run_line(&line, &[]) {
+            match registry.run_line_with(&line, &[], &vars) {
                 Ok(output) => {
                     write_output(&output)?;
                     Ok(clamp_exit(output.exit_code))
@@ -159,6 +174,8 @@ OPTIONS:\n\
   --write            make the root mount read-write (default: read-only)\n\
   --allow-dir <h>[=<guest>][:rw|:ro]\n\
                      mount an extra directory (repeatable; default /<basename>)\n\
+  --env <NAME>[=VALUE]\n\
+                     expose one variable to $NAME expansion (repeatable)\n\
   -l, --list         list registered commands\n\
   -h, --help         show this help"
     );

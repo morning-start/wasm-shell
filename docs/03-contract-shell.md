@@ -70,6 +70,8 @@ world shell-guest {
 
 重定向不改变契约：宿主按 `SimpleCommand.redirects` 打开文件，把 stdin/stdout/stderr 接好再调用模块。写文件要求目标挂载是 `:rw`，否则在调用模块前就以退出码 1 拒绝；路径先 canonicalize，再校验仍在挂载根内。
 
+变量展开同样在宿主侧完成（`crate::expand`）：解析器保留原始 word，执行前用当前变量与上一条退出码展开 argv 和重定向目标。因此模块看到的始终是已展开的 `list<string>`，契约不需要新增字段。默认不向模块注入环境变量；`--env` 只影响 shell 侧展开。
+
 ## 调用时序
 
 1. 宿主 `Linker` 就绪：`wasmtime_wasi::p2::add_to_linker_sync` 注册 WASI 实现；

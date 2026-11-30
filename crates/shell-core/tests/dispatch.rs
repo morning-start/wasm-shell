@@ -54,6 +54,27 @@ fn cat_copies_binary_stdin_in_pipeline() {
 }
 
 #[test]
+fn assignments_persist_and_last_status_expands() {
+    let Some(registry) = registry() else { return };
+
+    let output = registry.run_line("FOO=bar\necho $FOO", &[]).expect("run");
+    assert_eq!(output.stdout, b"bar\n".to_vec());
+
+    let output = registry
+        .run_line("grep x no-such\necho $?", &[])
+        .expect("run");
+    assert_eq!(output.stdout, b"2\n".to_vec());
+}
+
+#[test]
+fn temporary_assignment_does_not_change_the_same_command() {
+    let Some(registry) = registry() else { return };
+
+    let output = registry.run_line("FOO=bar echo $FOO", &[]).expect("run");
+    assert_eq!(output.stdout, b"\n".to_vec());
+}
+
+#[test]
 fn unknown_command_is_127() {
     let Some(registry) = registry() else { return };
 
@@ -76,6 +97,6 @@ fn unsupported_syntax_is_exit_2() {
     let err = registry.run_line("echo a; echo b", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 
-    let err = registry.run_line("echo $HOME", &[]).unwrap_err();
+    let err = registry.run_line("echo $(date)", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 }

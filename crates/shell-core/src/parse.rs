@@ -1,15 +1,15 @@
 //! Bash syntax front-end.
 //!
 //! Parsing is delegated to Rable (see docs/adr/0003-bash-parser-rable.md).
-//! This module narrows the AST to what the executor supports today: pipelines
-//! of simple commands. Everything else fails loudly instead of being silently
-//! mis-executed.
+//! Words are kept raw (quotes and `$VAR` included); expansion happens at
+//! execution time in [`crate::expand`], when variables and `$?` are known.
 
 use std::fmt;
 
 use rable::{Node, NodeKind, PipeSep};
 
-/// One redirection attached to a simple command.
+/// One redirection attached to a simple command. `target` is raw; it is
+/// expanded and resolved by the executor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redirect {
     pub fd: u32,
@@ -29,7 +29,9 @@ pub enum RedirectOp {
 /// A command that can be dispatched to a module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimpleCommand {
-    /// Full argv; `argv[0]` is the program name.
+    /// Assignments preceding the command: `FOO=bar cmd`. Values are raw.
+    pub assignments: Vec<(String, String)>,
+    /// Raw argv; `argv[0]` is the program name.
     pub argv: Vec<String>,
     pub redirects: Vec<Redirect>,
 }
@@ -62,8 +64,7 @@ impl std::error::Error for ParseError {}
 /// Parse a command line into pipelines.
 ///
 /// Newline-separated commands are accepted; `;`, `&&`, `||`, `|&`,
-/// redirections, assignments and expansions are rejected for now (see
-/// docs/05-compatibility.md).
+/// and compound commands are rejected for now.
 pub fn parse_line(line: &str) -> Result<Vec<Pipeline>, ParseError> {
     let nodes = rable::parse(line, false)
         .map_err(|err| ParseError::Syntax(format!("line {}: {}", err.line(), err.message())))?;
@@ -116,17 +117,16 @@ fn simple_command(node: &Node) -> Result<SimpleCommand, ParseError> {
             words,
             redirects,
         } => {
-            if !assignments.is_empty() {
-                return Err(ParseError::Unsupported("variable assignment".into()));
-            }
-            if words.is_empty() {
+            let assignments = parse_assignments(assignments)?;
+            if words.is_empty() && assignments.is_empty() {
                 return Err(ParseError::Empty);
             }
             let mut argv = Vec::with_capacity(words.len());
             for word in words {
-                argv.push(word_to_arg(word)?);
+                argv.push(word_raw(word)?);
             }
             Ok(SimpleCommand {
+                assignments,
                 argv,
                 redirects: parse_redirects(redirects)?,
             })
@@ -136,6 +136,69 @@ fn simple_command(node: &Node) -> Result<SimpleCommand, ParseError> {
             node_kind_name(other)
         ))),
     }
+}
+
+fn parse_assignments(nodes: &[Node]) -> Result<Vec<(String, String)>, ParseError> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let NodeKind::Word { value, parts, .. } = &node.kind else {
+            return Err(ParseError::Unsupported("non-word assignment".into()));
+        };
+        validate_parts(parts)?;
+        let (name, value) = value
+            .split_once('=')
+            .ok_or_else(|| ParseError::Syntax("assignment without '='".into()))?;
+        if !is_identifier(name) {
+            return Err(ParseError::Syntax(format!("invalid variable name: {name}")));
+        }
+        out.push((name.to_string(), value.to_string()));
+    }
+    Ok(out)
+}
+
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first == '_' || first.is_ascii_alphabetic() => {}
+        _ => return false,
+    }
+    chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+/// Keep a word's raw source text; expansion is deferred.
+fn word_raw(word: &Node) -> Result<String, ParseError> {
+    let NodeKind::Word { value, parts, .. } = &word.kind else {
+        return Err(ParseError::Unsupported("non-word argument".into()));
+    };
+    validate_parts(parts)?;
+    Ok(value.clone())
+}
+
+fn validate_parts(parts: &[Node]) -> Result<(), ParseError> {
+    for part in parts {
+        match part.kind {
+            NodeKind::WordLiteral { .. }
+            | NodeKind::ParamExpansion { .. }
+            | NodeKind::ParamLength { .. } => {}
+            NodeKind::CommandSubstitution { .. } => {
+                return Err(ParseError::Unsupported("command substitution".into()))
+            }
+            NodeKind::ArithmeticExpansion { .. } => {
+                return Err(ParseError::Unsupported("arithmetic expansion".into()))
+            }
+            NodeKind::ProcessSubstitution { .. } => {
+                return Err(ParseError::Unsupported("process substitution".into()))
+            }
+            NodeKind::BraceExpansion { .. } => {
+                return Err(ParseError::Unsupported("brace expansion".into()))
+            }
+            NodeKind::AnsiCQuote { .. } => {
+                return Err(ParseError::Unsupported("$'...' quoting".into()))
+            }
+            _ => return Err(ParseError::Unsupported("this expansion".into())),
+        }
+    }
+    Ok(())
 }
 
 fn parse_redirects(nodes: &[Node]) -> Result<Vec<Redirect>, ParseError> {
@@ -232,7 +295,7 @@ fn parse_redirects(nodes: &[Node]) -> Result<Vec<Redirect>, ParseError> {
 fn redirect_target(node: &Node) -> Result<String, ParseError> {
     match &node.kind {
         NodeKind::WordLiteral { value } => Ok(value.clone()),
-        NodeKind::Word { .. } => word_to_arg(node),
+        NodeKind::Word { .. } => word_raw(node),
         _ => Err(ParseError::Unsupported(
             "non-word redirection target".into(),
         )),
@@ -244,77 +307,6 @@ fn default_fd(op: &str) -> u32 {
         "<" | "<>" => 0,
         _ => 1,
     }
-}
-
-/// Turn one Word node into a single argv element.
-///
-/// Only fully literal words and fully quoted words are accepted. Mixed quoting
-/// and expansions need the expansion engine, which does not exist yet; guessing
-/// would produce wrong arguments, so they are rejected.
-fn word_to_arg(word: &Node) -> Result<String, ParseError> {
-    let NodeKind::Word { value, parts, .. } = &word.kind else {
-        return Err(ParseError::Unsupported("non-word argument".into()));
-    };
-
-    for part in parts {
-        if !matches!(part.kind, NodeKind::WordLiteral { .. }) {
-            return Err(ParseError::Unsupported(
-                "parameter/command/arithmetic expansion".into(),
-            ));
-        }
-    }
-
-    if let Some(inner) = value
-        .strip_prefix('\'')
-        .and_then(|rest| rest.strip_suffix('\''))
-    {
-        if !inner.contains('\'') {
-            return Ok(inner.to_string());
-        }
-    }
-    if let Some(inner) = value
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-    {
-        return unescape_double_quoted(inner);
-    }
-    if value
-        .chars()
-        .any(|c| matches!(c, '"' | '\'' | '\\' | '$' | '`' | '*' | '?'))
-    {
-        return Err(ParseError::Unsupported(
-            "mixed quoting, escape or glob".into(),
-        ));
-    }
-    Ok(value.clone())
-}
-
-fn unescape_double_quoted(input: &str) -> Result<String, ParseError> {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.next() {
-                Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
-                Some('$') => out.push('$'),
-                Some('`') => out.push('`'),
-                Some('\n') => {}
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-                None => return Err(ParseError::Syntax("trailing backslash".into())),
-            },
-            '$' | '`' => {
-                return Err(ParseError::Unsupported(
-                    "expansion inside double quotes".into(),
-                ))
-            }
-            other => out.push(other),
-        }
-    }
-    Ok(out)
 }
 
 fn node_kind_name(kind: &NodeKind) -> &'static str {
@@ -335,13 +327,16 @@ fn node_kind_name(kind: &NodeKind) -> &'static str {
 mod tests {
     use super::*;
 
+    fn pipeline(line: &str) -> Pipeline {
+        parse_line(line).expect("parses").remove(0)
+    }
+
     fn argv(line: &str) -> Vec<String> {
-        parse_line(line)
-            .expect("parses")
-            .remove(0)
-            .commands
-            .remove(0)
-            .argv
+        pipeline(line).commands.remove(0).argv
+    }
+
+    fn redirects(line: &str) -> Vec<Redirect> {
+        pipeline(line).commands.remove(0).redirects
     }
 
     #[test]
@@ -350,25 +345,54 @@ mod tests {
     }
 
     #[test]
-    fn strips_quotes() {
-        assert_eq!(argv("echo \"hello world\""), vec!["echo", "hello world"]);
-        assert_eq!(argv("grep 'a b' f"), vec!["grep", "a b", "f"]);
+    fn keeps_quotes_raw_until_expansion() {
+        assert_eq!(
+            argv("echo \"hello world\""),
+            vec!["echo", "\"hello world\""]
+        );
+        assert_eq!(argv("grep 'a b' f"), vec!["grep", "'a b'", "f"]);
+    }
+
+    #[test]
+    fn keeps_parameter_expansion_raw() {
+        assert_eq!(argv("echo $HOME"), vec!["echo", "$HOME"]);
+    }
+
+    #[test]
+    fn parses_assignments() {
+        let command = pipeline("FOO=bar echo x").commands.remove(0);
+        assert_eq!(
+            command.assignments,
+            vec![("FOO".to_string(), "bar".to_string())]
+        );
+        assert_eq!(command.argv, vec!["echo", "x"]);
+
+        let command = pipeline("FOO=bar").commands.remove(0);
+        assert!(command.argv.is_empty());
+        assert_eq!(command.assignments.len(), 1);
     }
 
     #[test]
     fn parses_pipeline() {
-        let pipelines = parse_line("cat a | grep b | cat").expect("parses");
-        assert_eq!(pipelines.len(), 1);
-        let commands = &pipelines[0].commands;
+        let commands = pipeline("cat a | grep b | cat").commands;
         assert_eq!(commands.len(), 3);
         assert_eq!(commands[1].argv, vec!["grep", "b"]);
     }
 
     #[test]
-    fn accepts_newline_separated_commands() {
-        let pipelines = parse_line("echo a\necho b").expect("parses");
-        assert_eq!(pipelines.len(), 2);
-        assert_eq!(pipelines[1].commands[0].argv, vec!["echo", "b"]);
+    fn parses_redirections() {
+        let redirect = redirects("echo hi > out.txt")[0].clone();
+        assert_eq!(redirect.fd, 1);
+        assert_eq!(redirect.op, RedirectOp::Write);
+        assert_eq!(redirect.target, "out.txt");
+
+        let redirect = redirects("grep x f 2>&1")[0].clone();
+        assert_eq!(redirect.fd, 2);
+        assert_eq!(redirect.op, RedirectOp::Dup);
+        assert_eq!(redirect.target, "1");
+
+        assert_eq!(redirects("cat < in.txt")[0].op, RedirectOp::Read);
+        assert_eq!(redirects("cat a &> both.txt").len(), 2);
     }
 
     #[test]
@@ -380,27 +404,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_redirections() {
-        let command = parse_line("echo hi > out.txt").expect("parses");
-        let redirect = &command[0].commands[0].redirects[0];
-        assert_eq!(redirect.fd, 1);
-        assert_eq!(redirect.op, RedirectOp::Write);
-        assert_eq!(redirect.target, "out.txt");
-
-        let command = parse_line("grep x f 2>&1").expect("parses");
-        let redirect = &command[0].commands[0].redirects[0];
-        assert_eq!(redirect.fd, 2);
-        assert_eq!(redirect.op, RedirectOp::Dup);
-        assert_eq!(redirect.target, "1");
-
-        let command = parse_line("cat < in.txt").expect("parses");
-        assert_eq!(command[0].commands[0].redirects[0].op, RedirectOp::Read);
-
-        let command = parse_line("cat a &> both.txt").expect("parses");
-        assert_eq!(command[0].commands[0].redirects.len(), 2);
-    }
-
-    #[test]
     fn rejects_lists() {
         assert!(matches!(
             parse_line("echo a; echo b"),
@@ -409,10 +412,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_expansion() {
+    fn rejects_command_substitution() {
         assert!(matches!(
-            parse_line("echo $HOME"),
+            parse_line("echo $(date)"),
             Err(ParseError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn accepts_newline_separated_commands() {
+        let pipelines = parse_line("echo a\necho b").expect("parses");
+        assert_eq!(pipelines.len(), 2);
+        assert_eq!(pipelines[1].commands[0].argv, vec!["echo", "b"]);
     }
 }

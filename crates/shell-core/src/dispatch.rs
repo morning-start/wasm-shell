@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use wasmtime::Engine;
 
+use crate::expand::{expand_word, Vars};
 use crate::parse::{self, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand};
 use crate::{CommandOutput, Module, Sandbox};
 
@@ -21,6 +22,7 @@ pub enum ShellError {
         source: anyhow::Error,
     },
     Redirect(String),
+    Expansion(String),
 }
 
 impl ShellError {
@@ -30,6 +32,7 @@ impl ShellError {
             ShellError::NotFound(_) => 127,
             ShellError::Module { .. } => 70,
             ShellError::Redirect(_) => 1,
+            ShellError::Expansion(_) => 2,
         }
     }
 }
@@ -41,6 +44,7 @@ impl fmt::Display for ShellError {
             ShellError::NotFound(command) => write!(f, "{command}: command not found"),
             ShellError::Module { command, source } => write!(f, "{command}: {source}"),
             ShellError::Redirect(message) => write!(f, "{message}"),
+            ShellError::Expansion(message) => write!(f, "{message}"),
         }
     }
 }
@@ -51,6 +55,55 @@ impl From<ParseError> for ShellError {
     fn from(err: ParseError) -> Self {
         ShellError::Parse(err)
     }
+}
+
+/// Shell-side variables and the status of the previous command.
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub vars: Vars,
+    pub last_status: u32,
+}
+
+impl Session {
+    pub fn new(vars: &Vars) -> Self {
+        Self {
+            vars: vars.clone(),
+            last_status: 0,
+        }
+    }
+}
+
+fn expand_command(command: &SimpleCommand, session: &Session) -> Result<SimpleCommand, ShellError> {
+    let mut assignments = Vec::with_capacity(command.assignments.len());
+    for (name, raw) in &command.assignments {
+        let value = expand_word(raw, &session.vars, session.last_status)
+            .map_err(|err| ShellError::Expansion(err.to_string()))?;
+        assignments.push((name.clone(), value));
+    }
+
+    let mut argv = Vec::with_capacity(command.argv.len());
+    for word in &command.argv {
+        argv.push(
+            expand_word(word, &session.vars, session.last_status)
+                .map_err(|err| ShellError::Expansion(err.to_string()))?,
+        );
+    }
+
+    let mut redirects = Vec::with_capacity(command.redirects.len());
+    for redirect in &command.redirects {
+        redirects.push(Redirect {
+            fd: redirect.fd,
+            op: redirect.op,
+            target: expand_word(&redirect.target, &session.vars, session.last_status)
+                .map_err(|err| ShellError::Expansion(err.to_string()))?,
+        });
+    }
+
+    Ok(SimpleCommand {
+        assignments,
+        argv,
+        redirects,
+    })
 }
 
 /// File targets for one command's redirections, resolved against the sandbox.
@@ -275,13 +328,39 @@ impl Registry {
         &self,
         pipeline: &Pipeline,
         stdin: &[u8],
+        session: &mut Session,
     ) -> Result<CommandOutput, ShellError> {
         let mut input = stdin.to_vec();
         let mut stderr = Vec::new();
         let last = pipeline.commands.len();
 
         for (index, command) in pipeline.commands.iter().enumerate() {
-            let output = self.exec(command, &input)?;
+            let expanded = expand_command(command, session)?;
+
+            if expanded.argv.is_empty() {
+                // Pure assignment: update the session and apply redirects
+                // (bash creates/truncates the target even for assignments).
+                for (name, value) in &expanded.assignments {
+                    session.vars.set(name.clone(), value.clone());
+                }
+                let plan = RedirectPlan::build(&expanded.redirects, &self.sandbox)
+                    .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                plan.open_outputs()
+                    .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                session.last_status = 0;
+                input = Vec::new();
+                if index + 1 == last {
+                    return Ok(CommandOutput {
+                        stdout: input,
+                        stderr,
+                        exit_code: 0,
+                    });
+                }
+                continue;
+            }
+
+            let output = self.exec(&expanded, &input)?;
+            session.last_status = output.exit_code;
             stderr.extend_from_slice(&output.stderr);
             input = output.stdout;
             if index + 1 == last {
@@ -300,19 +379,32 @@ impl Registry {
         })
     }
 
-    /// Parse and execute a line: newline-separated pipelines, each getting the
-    /// same stdin; output and stderr are concatenated.
+    /// Parse and execute a line with an initially empty variable set.
     pub fn run_line(&self, line: &str, stdin: &[u8]) -> Result<CommandOutput, ShellError> {
+        self.run_line_with(line, stdin, &Vars::default())
+    }
+
+    /// Parse and execute a line: newline-separated pipelines, each getting the
+    /// same stdin; output and stderr are concatenated. Variables and `$?`
+    /// persist across the pipelines of one line.
+    pub fn run_line_with(
+        &self,
+        line: &str,
+        stdin: &[u8],
+        vars: &Vars,
+    ) -> Result<CommandOutput, ShellError> {
         let pipelines = parse::parse_line(line)?;
+        let mut session = Session::new(vars);
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code = 0;
 
         for pipeline in pipelines {
-            let output = self.exec_pipeline(&pipeline, stdin)?;
+            let output = self.exec_pipeline(&pipeline, stdin, &mut session)?;
             stdout.extend_from_slice(&output.stdout);
             stderr.extend_from_slice(&output.stderr);
             exit_code = output.exit_code;
+            session.last_status = output.exit_code;
         }
 
         Ok(CommandOutput {
