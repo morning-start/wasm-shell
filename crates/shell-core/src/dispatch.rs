@@ -82,6 +82,7 @@ pub struct Session {
     pub cwd: String,
     pub functions: BTreeMap<String, Vec<ListItem>>,
     pub function_depth: u32,
+    pub return_requested: Option<u32>,
 }
 
 impl Session {
@@ -95,6 +96,7 @@ impl Session {
             cwd: "/".to_string(),
             functions: BTreeMap::new(),
             function_depth: 0,
+            return_requested: None,
         }
     }
 }
@@ -482,7 +484,10 @@ impl Registry {
                         session.vars.set((index + 1).to_string(), arg.clone());
                     }
                     session.function_depth += 1;
-                    let result = self.exec_items(&body, stdin, session);
+                    let mut result = self.exec_items(&body, stdin, session)?;
+                    if let Some(code) = session.return_requested.take() {
+                        result.exit_code = code;
+                    }
                     session.function_depth -= 1;
                     for index in 1..=9 {
                         session.vars.remove(&index.to_string());
@@ -490,8 +495,29 @@ impl Registry {
                             session.vars.set(index.to_string(), value.clone());
                         }
                     }
-                    return result;
+                    return Ok(result);
                 }
+            }
+
+            if expanded.argv.first().map(String::as_str) == Some("return") {
+                if session.function_depth == 0 {
+                    return Ok(CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: b"return: not in a function\n".to_vec(),
+                        exit_code: 1,
+                    });
+                }
+                let code = expanded
+                    .argv
+                    .get(1)
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .unwrap_or(session.last_status);
+                session.return_requested = Some(code);
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    exit_code: code,
+                });
             }
 
             if expanded.argv.first().map(String::as_str) == Some("set") {
@@ -644,6 +670,7 @@ impl Registry {
         let items = parse::parse_line(line)?;
         let output = self.exec_items(&items, stdin, session);
         session.loop_control = None;
+        session.return_requested = None;
         output
     }
 
@@ -676,7 +703,10 @@ impl Registry {
                         stderr.extend_from_slice(&output.stderr);
                         exit_code = output.exit_code;
                         session.last_status = exit_code;
-                        if session.exit_requested.is_some() || session.loop_control.is_some() {
+                        if session.exit_requested.is_some()
+                            || session.loop_control.is_some()
+                            || session.return_requested.is_some()
+                        {
                             break;
                         }
                         if session.errexit
