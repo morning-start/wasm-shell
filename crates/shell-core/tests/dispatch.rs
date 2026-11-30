@@ -101,19 +101,38 @@ fn lists_gate_on_status() {
 }
 
 #[test]
+fn missing_command_does_not_abort_the_list() {
+    let Some(registry) = registry() else { return };
+
+    let output = registry
+        .run_line("definitely-missing; echo after", &[])
+        .expect("run");
+    assert_eq!(output.stdout, b"after\n".to_vec());
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("command not found"));
+
+    let output = registry
+        .run_line("definitely-missing || echo fallback", &[])
+        .expect("run");
+    assert_eq!(output.stdout, b"fallback\n".to_vec());
+}
+
+#[test]
 fn unknown_command_is_127() {
     let Some(registry) = registry() else { return };
 
-    let err = registry
+    let output = registry
         .run_line("definitely-not-a-command", &[])
-        .unwrap_err();
-    assert_eq!(err.exit_code(), 127);
-    assert!(err.to_string().contains("command not found"));
+        .expect("run");
+    assert_eq!(output.exit_code, 127);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("command not found"), "{stderr}");
 
-    let err = registry
+    let output = registry
         .run_line("echo a | definitely-not-a-command", &[])
-        .unwrap_err();
-    assert_eq!(err.exit_code(), 127);
+        .expect("run");
+    assert_eq!(output.exit_code, 127);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("command not found"));
 }
 
 #[test]

@@ -402,11 +402,23 @@ impl Registry {
 
         for item in items {
             if should_run {
-                let output = self.exec_pipeline(&item.pipeline, stdin, &mut session)?;
-                stdout.extend_from_slice(&output.stdout);
-                stderr.extend_from_slice(&output.stderr);
-                exit_code = output.exit_code;
-                session.last_status = exit_code;
+                match self.exec_pipeline(&item.pipeline, stdin, &mut session) {
+                    Ok(output) => {
+                        stdout.extend_from_slice(&output.stdout);
+                        stderr.extend_from_slice(&output.stderr);
+                        exit_code = output.exit_code;
+                        session.last_status = exit_code;
+                    }
+                    // "command not found" and module failures are ordinary
+                    // command failures: report them and let the list continue.
+                    Err(err @ (ShellError::NotFound(_) | ShellError::Module { .. })) => {
+                        let message = format!("wasm-shell: {err}\n");
+                        stderr.extend_from_slice(message.as_bytes());
+                        exit_code = err.exit_code() as u32;
+                        session.last_status = exit_code;
+                    }
+                    Err(err) => return Err(err),
+                }
             }
 
             should_run = match item.op {
