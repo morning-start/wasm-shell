@@ -467,6 +467,8 @@ impl Registry {
                     match arg.as_str() {
                         "-e" => session.errexit = true,
                         "+e" => session.errexit = false,
+                        "-u" => session.vars.set_nounset(true),
+                        "+u" => session.vars.set_nounset(false),
                         other => {
                             return Ok(CommandOutput {
                                 stdout: Vec::new(),

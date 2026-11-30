@@ -9,6 +9,7 @@ use std::fmt;
 #[derive(Debug, Clone, Default)]
 pub struct Vars {
     map: BTreeMap<String, String>,
+    nounset: bool,
 }
 
 impl Vars {
@@ -35,6 +36,14 @@ impl Vars {
 
     pub fn set(&mut self, name: impl Into<String>, value: impl Into<String>) {
         self.map.insert(name.into(), value.into());
+    }
+
+    pub fn set_nounset(&mut self, nounset: bool) {
+        self.nounset = nounset;
+    }
+
+    pub fn nounset(&self) -> bool {
+        self.nounset
     }
 }
 
@@ -120,6 +129,14 @@ pub fn expand_fields(
         .split_ascii_whitespace()
         .map(str::to_string)
         .collect())
+}
+
+fn lookup<'a>(vars: &'a Vars, name: &str) -> Result<&'a str, ExpandError> {
+    match vars.get(name) {
+        Some(value) => Ok(value),
+        None if vars.nounset() => Err(ExpandError(format!("{name}: unbound variable"))),
+        None => Ok(""),
+    }
 }
 
 fn positional_count(vars: &Vars) -> usize {
@@ -324,7 +341,7 @@ fn expand_dollar(
             i += 1;
 
             if let Some(name) = content.strip_prefix('#') {
-                let value = vars.get(name).unwrap_or("");
+                let value = lookup(vars, name)?;
                 out.push_str(&value.chars().count().to_string());
                 return Ok(i);
             }
@@ -340,7 +357,7 @@ fn expand_dollar(
                     "unsupported parameter expansion: ${content}"
                 )));
             }
-            out.push_str(vars.get(&content).unwrap_or(""));
+            out.push_str(lookup(vars, &content)?);
             Ok(i)
         }
         c if c == '_' || c.is_ascii_alphabetic() => {
@@ -349,7 +366,7 @@ fn expand_dollar(
                 i += 1;
             }
             let name: String = chars[start..i].iter().collect();
-            out.push_str(vars.get(&name).unwrap_or(""));
+            out.push_str(lookup(vars, &name)?);
             Ok(i)
         }
         c if c.is_ascii_digit() => {
@@ -358,7 +375,7 @@ fn expand_dollar(
                 i += 1;
             }
             let name: String = chars[start..i].iter().collect();
-            out.push_str(vars.get(&name).unwrap_or(""));
+            out.push_str(lookup(vars, &name)?);
             Ok(i)
         }
         _ => {
