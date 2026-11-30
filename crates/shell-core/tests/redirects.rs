@@ -95,6 +95,49 @@ fn stderr_redirect_and_merge() {
 }
 
 #[test]
+fn dup_order_matches_bash() {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    if !modules.join("grep/grep.component.wasm").exists()
+        || !modules.join("echo/echo.component.wasm").exists()
+    {
+        eprintln!("skipping: build grep and echo first");
+        return;
+    }
+
+    let dir = temp_dir("redirect-order");
+    fs::write(dir.join("has.txt"), b"x line\n").expect("write");
+    let registry = registry(&dir, Access::ReadWrite, Vec::new());
+
+    let output = registry
+        .run_line("grep x has.txt missing 2>&1 > out.txt", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 2);
+    let file = fs::read_to_string(dir.join("out.txt")).unwrap();
+    assert!(file.contains("x line"), "{file}");
+    assert!(!file.contains("no such file"), "{file}");
+    let stderr_seen_as_stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stderr_seen_as_stdout.contains("no such file"),
+        "{stderr_seen_as_stdout}"
+    );
+
+    let output = registry
+        .run_line("grep x has.txt missing > both.txt 2>&1", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 2);
+    assert!(output.stdout.is_empty());
+    let both = fs::read_to_string(dir.join("both.txt")).unwrap();
+    assert!(both.contains("x line"), "{both}");
+    assert!(both.contains("no such file"), "{both}");
+
+    let output = registry.run_line("echo hi 1>&2", &[]).expect("run");
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"hi\n".to_vec());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn write_requires_a_writable_mount() {
     let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
     if !modules.join("echo/echo.component.wasm").exists() {

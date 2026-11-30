@@ -79,14 +79,30 @@ impl Session {
     }
 }
 
-/// File targets for one command's redirections, resolved against the sandbox.
-#[derive(Default)]
+/// Where one of the shell's output streams currently points.
+#[derive(Clone, Debug)]
+enum StreamTarget {
+    Stdout,
+    Stderr,
+    File(PathBuf, bool),
+}
+
+/// Resolved redirections for one command. Fd targets are tracked in order, so
+/// `2>&1 > f` and `> f 2>&1` differ like they do in bash.
 struct RedirectPlan {
     stdin: Option<PathBuf>,
-    stdout: Option<(PathBuf, bool)>,
-    stderr: Option<(PathBuf, bool)>,
-    merge_stderr_into_stdout: bool,
-    merge_stdout_into_stderr: bool,
+    stdout: StreamTarget,
+    stderr: StreamTarget,
+}
+
+impl Default for RedirectPlan {
+    fn default() -> Self {
+        Self {
+            stdin: None,
+            stdout: StreamTarget::Stdout,
+            stderr: StreamTarget::Stderr,
+        }
+    }
 }
 
 impl RedirectPlan {
@@ -102,28 +118,14 @@ impl RedirectPlan {
                     let append = redirect.op == RedirectOp::Append;
                     let path = sandbox.resolve_host(&redirect.target, true)?;
                     match redirect.fd {
-                        1 => {
-                            plan.stdout = Some((path, append));
-                            plan.merge_stderr_into_stdout = false;
-                        }
-                        2 => {
-                            plan.stderr = Some((path, append));
-                            plan.merge_stdout_into_stderr = false;
-                        }
+                        1 => plan.stdout = StreamTarget::File(path, append),
+                        2 => plan.stderr = StreamTarget::File(path, append),
                         _ => anyhow::bail!("redirection on fd {}", redirect.fd),
                     }
                 }
                 RedirectOp::Dup => match (redirect.fd, redirect.target.as_str()) {
-                    (2, "1") => {
-                        plan.stderr = None;
-                        plan.merge_stderr_into_stdout = true;
-                        plan.merge_stdout_into_stderr = false;
-                    }
-                    (1, "2") => {
-                        plan.stdout = None;
-                        plan.merge_stdout_into_stderr = true;
-                        plan.merge_stderr_into_stdout = false;
-                    }
+                    (2, "1") => plan.stderr = plan.stdout.clone(),
+                    (1, "2") => plan.stdout = plan.stderr.clone(),
                     _ => anyhow::bail!("unsupported dup: {}>&{}", redirect.fd, redirect.target),
                 },
             }
@@ -142,29 +144,23 @@ impl RedirectPlan {
     }
 
     fn open_outputs(&self) -> anyhow::Result<(Option<File>, Option<File>)> {
-        let stdout = self
-            .stdout
-            .as_ref()
-            .map(|(path, append)| open_output(path, *append))
-            .transpose()?;
-        let stderr = self
-            .stderr
-            .as_ref()
-            .map(|(path, append)| open_output(path, *append))
-            .transpose()?;
+        let shared = match (&self.stdout, &self.stderr) {
+            (StreamTarget::File(left, _), StreamTarget::File(right, _)) => left == right,
+            _ => false,
+        };
+        let stdout = match &self.stdout {
+            StreamTarget::File(path, append) => Some(open_output(path, *append)?),
+            _ => None,
+        };
+        let stderr = if shared {
+            None
+        } else {
+            match &self.stderr {
+                StreamTarget::File(path, append) => Some(open_output(path, *append)?),
+                _ => None,
+            }
+        };
         Ok((stdout, stderr))
-    }
-
-    fn apply(&self, mut output: CommandOutput) -> anyhow::Result<CommandOutput> {
-        if self.merge_stderr_into_stdout {
-            output.stdout.extend_from_slice(&output.stderr);
-            output.stderr.clear();
-        }
-        if self.merge_stdout_into_stderr {
-            output.stderr.extend_from_slice(&output.stdout);
-            output.stdout.clear();
-        }
-        Ok(output)
     }
 }
 
@@ -375,27 +371,42 @@ impl Registry {
     fn finish(
         &self,
         plan: RedirectPlan,
-        output: CommandOutput,
+        mut output: CommandOutput,
         mut stdout_file: Option<File>,
         mut stderr_file: Option<File>,
     ) -> Result<CommandOutput, ShellError> {
-        let mut output = plan
-            .apply(output)
-            .map_err(|err| ShellError::Redirect(err.to_string()))?;
+        let stdout_bytes = std::mem::take(&mut output.stdout);
+        let stderr_bytes = std::mem::take(&mut output.stderr);
 
-        if let Some(file) = stdout_file.as_mut() {
-            file.write_all(&output.stdout)
-                .map_err(|err| ShellError::Redirect(err.to_string()))?;
-            file.flush()
-                .map_err(|err| ShellError::Redirect(err.to_string()))?;
-            output.stdout.clear();
+        match &plan.stdout {
+            StreamTarget::File(..) => {
+                if let Some(file) = stdout_file.as_mut() {
+                    file.write_all(&stdout_bytes)
+                        .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                    file.flush()
+                        .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                }
+            }
+            StreamTarget::Stderr => output.stderr.extend_from_slice(&stdout_bytes),
+            StreamTarget::Stdout => output.stdout.extend_from_slice(&stdout_bytes),
         }
-        if let Some(file) = stderr_file.as_mut() {
-            file.write_all(&output.stderr)
-                .map_err(|err| ShellError::Redirect(err.to_string()))?;
-            file.flush()
-                .map_err(|err| ShellError::Redirect(err.to_string()))?;
-            output.stderr.clear();
+
+        match &plan.stderr {
+            StreamTarget::File(..) => {
+                if let Some(file) = stderr_file.as_mut() {
+                    file.write_all(&stderr_bytes)
+                        .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                    file.flush()
+                        .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                } else if let Some(file) = stdout_file.as_mut() {
+                    file.write_all(&stderr_bytes)
+                        .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                    file.flush()
+                        .map_err(|err| ShellError::Redirect(err.to_string()))?;
+                }
+            }
+            StreamTarget::Stdout => output.stdout.extend_from_slice(&stderr_bytes),
+            StreamTarget::Stderr => output.stderr.extend_from_slice(&stderr_bytes),
         }
 
         Ok(output)
