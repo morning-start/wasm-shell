@@ -60,7 +60,7 @@ pub struct Sandbox {
 impl Sandbox {
     pub fn read_only(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
-        let root = root.canonicalize().unwrap_or(root);
+        let root = canonicalize_host(&root).unwrap_or(root);
         Self {
             root_host: root.clone(),
             mounts: vec![Mount {
@@ -74,8 +74,7 @@ impl Sandbox {
     /// Canonicalize the root and require it to be an existing directory.
     pub fn validated(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
-        let root = root
-            .canonicalize()
+        let root = canonicalize_host(&root)
             .map_err(|err| anyhow::anyhow!("sandbox root {}: {err}", root.display()))?;
         if !root.is_dir() {
             anyhow::bail!("sandbox root {} is not a directory", root.display());
@@ -94,9 +93,7 @@ impl Sandbox {
         let mut validated = Vec::with_capacity(mounts.len());
 
         for mount in mounts {
-            let host = mount
-                .host
-                .canonicalize()
+            let host = canonicalize_host(&mount.host)
                 .map_err(|err| anyhow::anyhow!("mount {}: {err}", mount.host.display()))?;
             if !host.is_dir() {
                 anyhow::bail!("mount {} is not a directory", host.display());
@@ -173,9 +170,8 @@ impl Sandbox {
         } else {
             self.root_host.join(relative)
         };
-        let candidate = candidate
-            .canonicalize()
-            .map_err(|err| anyhow::anyhow!("cd {cwd}: {err}"))?;
+        let candidate =
+            canonicalize_host(&candidate).map_err(|err| anyhow::anyhow!("cd {cwd}: {err}"))?;
         if !candidate.starts_with(&self.root_host) {
             anyhow::bail!("permission denied: cd {cwd} escapes the sandbox");
         }
@@ -298,9 +294,7 @@ impl Sandbox {
         let root = &mount.host;
         let candidate = root.join(relative);
         let resolved = if candidate.exists() {
-            candidate
-                .canonicalize()
-                .map_err(|err| anyhow::anyhow!("{}: {err}", guest_path))?
+            canonicalize_host(&candidate).map_err(|err| anyhow::anyhow!("{}: {err}", guest_path))?
         } else {
             if !need_write {
                 anyhow::bail!("{}: no such file or directory", guest_path);
@@ -311,8 +305,7 @@ impl Sandbox {
             let name = candidate
                 .file_name()
                 .ok_or_else(|| anyhow::anyhow!("{}: invalid path", guest_path))?;
-            let parent = parent
-                .canonicalize()
+            let parent = canonicalize_host(parent)
                 .map_err(|err| anyhow::anyhow!("{}: {err}", guest_path))?;
             parent.join(name)
         };
@@ -441,6 +434,38 @@ fn match_class(pattern: &[char], candidate: char) -> Option<(bool, usize)> {
         return None;
     }
     Some((matched != negate, index + 1))
+}
+
+/// Canonicalize a host path. On Windows, fall back to the extended-length
+/// prefix (\\?\ or \\?\UNC\) so paths beyond MAX_PATH still resolve.
+fn canonicalize_host(path: &Path) -> std::io::Result<PathBuf> {
+    match path.canonicalize() {
+        Ok(canonical) => Ok(canonical),
+        Err(original) => {
+            #[cfg(windows)]
+            {
+                let absolute = if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    std::env::current_dir()?.join(path)
+                };
+                let text = absolute.to_string_lossy();
+                if text.starts_with(r"\\?\") {
+                    return Err(original);
+                }
+                let extended = if let Some(rest) = text.strip_prefix(r"\\") {
+                    format!(r"\\?\UNC\{rest}")
+                } else {
+                    format!(r"\\?\{text}")
+                };
+                PathBuf::from(extended).canonicalize()
+            }
+            #[cfg(not(windows))]
+            {
+                Err(original)
+            }
+        }
+    }
 }
 
 fn null_device() -> PathBuf {

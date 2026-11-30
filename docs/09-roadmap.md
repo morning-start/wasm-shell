@@ -59,10 +59,11 @@
 - `break`/`continue`（单层）接入 `for`/`while`/`until`；
 - `case ... esac`（`;;` + 通配模式）解析与执行；
 - `set -e`/`set +e` 最小语义（条件/`&&`/`||` 豁免）；
-- `set -u`/`set +u`（未绑定变量报错）。
+- `set -u`/`set +u`（未绑定变量报错）；
+- Windows 长路径：canonicalize 失败时回退到扩展长度前缀。
 - `--root <dir>` 可配置只读根；
 - `shell-cli -c` 与 `-l` 两个入口；
-- 88 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd + 2 loop + 1 case + 1 errexit + 1 nounset）。
+- 89 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd + 2 loop + 1 case + 1 errexit + 1 nounset + 1 longpath）。
 
 | 工作项 | 状态 | 验收 |
 | --- | --- | --- |
