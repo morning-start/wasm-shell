@@ -73,6 +73,10 @@ pub enum Command {
         word: String,
         arms: Vec<CaseArm>,
     },
+    Function {
+        name: String,
+        body: Vec<ListItem>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +174,10 @@ fn collect_item(
 
 fn parse_body(node: &Node) -> Result<Vec<ListItem>, ParseError> {
     match &node.kind {
+        NodeKind::BraceGroup { body, redirects } => {
+            reject_compound_redirects(redirects)?;
+            parse_body(body)
+        }
         NodeKind::List { items } => {
             let mut out = Vec::new();
             for item in items {
@@ -229,6 +237,10 @@ fn command_node(node: &Node) -> Result<Command, ParseError> {
                 until: true,
             })
         }
+        NodeKind::Function { name, body } => Ok(Command::Function {
+            name: name.clone(),
+            body: parse_body(body)?,
+        }),
         NodeKind::Case {
             word,
             patterns,

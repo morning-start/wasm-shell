@@ -80,6 +80,8 @@ pub struct Session {
     pub loop_control: Option<LoopControl>,
     pub errexit: bool,
     pub cwd: String,
+    pub functions: BTreeMap<String, Vec<ListItem>>,
+    pub function_depth: u32,
 }
 
 impl Session {
@@ -91,6 +93,8 @@ impl Session {
             loop_control: None,
             errexit: false,
             cwd: "/".to_string(),
+            functions: BTreeMap::new(),
+            function_depth: 0,
         }
     }
 }
@@ -462,6 +466,34 @@ impl Registry {
         for (index, command) in pipeline.commands.iter().enumerate() {
             let expanded = self.expand_command(command, session, &sandbox)?;
 
+            if let Some(name) = expanded.argv.first().map(String::as_str) {
+                if let Some(body) = session.functions.get(name).cloned() {
+                    if session.function_depth >= 32 {
+                        return Ok(CommandOutput {
+                            stdout: Vec::new(),
+                            stderr: b"wasm-shell: function nesting limit reached\n".to_vec(),
+                            exit_code: 1,
+                        });
+                    }
+                    let saved: Vec<Option<String>> = (1..=9)
+                        .map(|index| session.vars.remove(&index.to_string()))
+                        .collect();
+                    for (index, arg) in expanded.argv.iter().skip(1).take(9).enumerate() {
+                        session.vars.set((index + 1).to_string(), arg.clone());
+                    }
+                    session.function_depth += 1;
+                    let result = self.exec_items(&body, stdin, session);
+                    session.function_depth -= 1;
+                    for index in 1..=9 {
+                        session.vars.remove(&index.to_string());
+                        if let Some(Some(value)) = saved.get(index - 1) {
+                            session.vars.set(index.to_string(), value.clone());
+                        }
+                    }
+                    return result;
+                }
+            }
+
             if expanded.argv.first().map(String::as_str) == Some("set") {
                 for arg in expanded.argv.iter().skip(1) {
                     match arg.as_str() {
@@ -781,6 +813,10 @@ impl Registry {
                     }
                 }
                 Ok(result)
+            }
+            Command::Function { name, body } => {
+                session.functions.insert(name.clone(), body.clone());
+                Ok(empty_output())
             }
             Command::Case { word, arms } => {
                 let subject = self.expand(word, session)?;

@@ -38,6 +38,10 @@ impl Vars {
         self.map.insert(name.into(), value.into());
     }
 
+    pub fn remove(&mut self, name: &str) -> Option<String> {
+        self.map.remove(name)
+    }
+
     pub fn set_nounset(&mut self, nounset: bool) {
         self.nounset = nounset;
     }
