@@ -95,6 +95,33 @@ fn stderr_redirect_and_merge() {
 }
 
 #[test]
+fn dev_null_discards_and_reads_empty() {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    if !modules.join("echo/echo.component.wasm").exists()
+        || !modules.join("cat/cat.component.wasm").exists()
+    {
+        eprintln!("skipping: build echo and cat first");
+        return;
+    }
+    let dir = temp_dir("redirect-null");
+    let registry = registry(&dir, Access::ReadOnly, Vec::new());
+
+    let output = registry
+        .run_line("echo hi > /dev/null", &[])
+        .expect("write /dev/null");
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.exit_code, 0);
+
+    let output = registry
+        .run_line("cat < /dev/null", &[])
+        .expect("read /dev/null");
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn dup_order_matches_bash() {
     let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
     if !modules.join("grep/grep.component.wasm").exists()

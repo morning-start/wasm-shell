@@ -34,7 +34,8 @@ trait Platform {
 - 已跑通：`cat README.md`（UTF-8 中文正常）、二进制文件逐字节输出、缺失文件 exit 1；`ls` 的 Unicode/带空格文件名、`-a` 与排序。
 - 多挂载用 `--allow-dir C:\data=/data[:rw|:ro]`：宿主原生路径进 preopen，guest 仍是 `/data`；`--write` 让 cwd 可写。
 - 重定向写文件走宿主 `std::fs`，先 canonicalize 再校验前缀；Windows 保留名/长路径策略仍待平台层。
-- 尚未做：UNC、长路径前缀、`/dev/null`/`/tmp` 映射。
+- `/dev/null` 已映射到 Windows `NUL`/Unix `/dev/null`，`> /dev/null` 与 `< /dev/null` 可用。
+- 尚未做：UNC、长路径前缀、`/tmp` 映射。
 
 ## 路径规则
 

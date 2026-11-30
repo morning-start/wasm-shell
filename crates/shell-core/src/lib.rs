@@ -230,6 +230,9 @@ impl Sandbox {
 
     /// Resolve a guest path to a host path, enforcing mount permissions.
     pub fn resolve_host(&self, guest_path: &str, need_write: bool) -> Result<PathBuf> {
+        if guest_path == "/dev/null" {
+            return Ok(null_device());
+        }
         let mount = self.mount_for(guest_path)?;
         if need_write && mount.access != Access::ReadWrite {
             anyhow::bail!("permission denied: {} (mount is read-only)", guest_path);
@@ -384,6 +387,17 @@ fn match_class(pattern: &[char], candidate: char) -> Option<(bool, usize)> {
         return None;
     }
     Some((matched != negate, index + 1))
+}
+
+fn null_device() -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from("NUL")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/dev/null")
+    }
 }
 
 fn overlaps(left: &str, right: &str) -> bool {

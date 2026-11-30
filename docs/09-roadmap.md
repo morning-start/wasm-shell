@@ -51,9 +51,10 @@
 - field splitting 子集：无引号整词按空白拆分，有引号保持一个字段；展开后的 glob 继续匹配；
 - 重定向按 fd 目标顺序解析（`2>&1 > f` 与 `> f 2>&1` 区分），同文件共享句柄；
 - `Session` 持久化（REPL）、脚本位置参数 `$0`/`$1`…、`exit`；
+- `/dev/null` 跨平台映射；GitHub Actions Windows/Linux 矩阵（fmt、test、release build）；
 - `--root <dir>` 可配置只读根；
 - `shell-cli -c` 与 `-l` 两个入口；
-- 78 个测试通过（18 单元：11 解析 + 7 展开；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 5 重定向 + 2 沙箱 + 2 会话）。
+- 79 个测试通过（18 单元：11 解析 + 7 展开；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话）。
 
 | 工作项 | 状态 | 验收 |
 | --- | --- | --- |

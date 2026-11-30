@@ -33,11 +33,7 @@ fn positional_parameters_expand() {
     }
     let dir = temp_dir("session-args");
     let registry = registry(&dir);
-    let vars = Vars::from_pairs([
-        ("0", "script.sh"),
-        ("1", "alpha"),
-        ("2", "beta"),
-    ]);
+    let vars = Vars::from_pairs([("0", "script.sh"), ("1", "alpha"), ("2", "beta")]);
 
     let output = registry
         .run_line_with("echo $0; echo $1 $2", &[], &vars)
