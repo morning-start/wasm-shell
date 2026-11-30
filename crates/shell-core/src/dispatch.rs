@@ -1,5 +1,6 @@
 //! Module registry and command dispatch.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use wasmtime::Engine;
 
-use crate::expand::{expand_word, has_unquoted_glob, Vars};
+use crate::expand::{expand_word_with, has_unquoted_glob, ExpandError, Vars};
 use crate::parse::{
     self, Command, ListItem, ListOp, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand,
 };
@@ -73,157 +74,6 @@ impl Session {
             last_status: 0,
         }
     }
-}
-
-fn expand_command(
-    command: &SimpleCommand,
-    session: &Session,
-    sandbox: &Sandbox,
-) -> Result<SimpleCommand, ShellError> {
-    let mut assignments = Vec::with_capacity(command.assignments.len());
-    for (name, raw) in &command.assignments {
-        let value = expand_word(raw, &session.vars, session.last_status)
-            .map_err(|err| ShellError::Expansion(err.to_string()))?;
-        assignments.push((name.clone(), value));
-    }
-
-    let mut argv = Vec::with_capacity(command.argv.len());
-    for word in &command.argv {
-        let expanded = expand_word(word, &session.vars, session.last_status)
-            .map_err(|err| ShellError::Expansion(err.to_string()))?;
-        let glob = has_unquoted_glob(word);
-        if glob {
-            match sandbox.glob(&expanded) {
-                Ok(matches) if !matches.is_empty() => argv.extend(matches),
-                _ => argv.push(expanded),
-            }
-        } else {
-            argv.push(expanded);
-        }
-    }
-
-    let mut redirects = Vec::with_capacity(command.redirects.len());
-    for redirect in &command.redirects {
-        redirects.push(Redirect {
-            fd: redirect.fd,
-            op: redirect.op,
-            target: expand_word(&redirect.target, &session.vars, session.last_status)
-                .map_err(|err| ShellError::Expansion(err.to_string()))?,
-        });
-    }
-
-    Ok(SimpleCommand {
-        assignments,
-        argv,
-        redirects,
-    })
-}
-
-fn builtin(
-    name: &str,
-    argv: &[String],
-    sandbox: &Sandbox,
-) -> Option<Result<CommandOutput, ShellError>> {
-    match name {
-        "true" => Some(Ok(exit_output(0))),
-        "false" => Some(Ok(exit_output(1))),
-        "test" | "[" => Some(Ok(test_builtin(argv, sandbox))),
-        _ => None,
-    }
-}
-
-fn exit_output(code: u32) -> CommandOutput {
-    CommandOutput {
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-        exit_code: code,
-    }
-}
-
-fn test_builtin(argv: &[String], sandbox: &Sandbox) -> CommandOutput {
-    let mut args: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
-    if argv[0] == "[" {
-        match args.pop() {
-            Some("]") => {}
-            _ => return test_error("missing ']'"),
-        }
-    }
-
-    let mut negate = false;
-    if args.first() == Some(&"!") {
-        negate = true;
-        args.remove(0);
-    }
-
-    let value = match args.len() {
-        0 => false,
-        1 => !args[0].is_empty(),
-        2 => match args[0] {
-            "-e" => sandbox.resolve_host(args[1], false).is_ok(),
-            "-f" | "-d" => sandbox
-                .resolve_host(args[1], false)
-                .ok()
-                .and_then(|path| std::fs::metadata(path).ok())
-                .is_some_and(|meta| {
-                    if args[0] == "-f" {
-                        meta.is_file()
-                    } else {
-                        meta.is_dir()
-                    }
-                }),
-            "-z" => args[1].is_empty(),
-            "-n" => !args[1].is_empty(),
-            _ => return test_error(&format!("unknown unary operator {}", args[0])),
-        },
-        3 => match args[1] {
-            "=" => args[0] == args[2],
-            "!=" => args[0] != args[2],
-            "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {
-                let left = match args[0].parse::<i64>() {
-                    Ok(value) => value,
-                    Err(_) => return test_error(&format!("integer expected: {}", args[0])),
-                };
-                let right = match args[2].parse::<i64>() {
-                    Ok(value) => value,
-                    Err(_) => return test_error(&format!("integer expected: {}", args[2])),
-                };
-                match args[1] {
-                    "-eq" => left == right,
-                    "-ne" => left != right,
-                    "-lt" => left < right,
-                    "-le" => left <= right,
-                    "-gt" => left > right,
-                    _ => left >= right,
-                }
-            }
-            _ => return test_error(&format!("unknown binary operator {}", args[1])),
-        },
-        _ => return test_error("too many arguments"),
-    };
-
-    exit_output(if value != negate { 0 } else { 1 })
-}
-
-fn test_error(message: &str) -> CommandOutput {
-    CommandOutput {
-        stdout: Vec::new(),
-        stderr: format!("test: {message}\n").into_bytes(),
-        exit_code: 2,
-    }
-}
-
-fn empty_output() -> CommandOutput {
-    CommandOutput {
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-        exit_code: 0,
-    }
-}
-
-fn merge_output(into: &mut CommandOutput, next: CommandOutput) {
-    into.stdout.extend_from_slice(&next.stdout);
-    into.stderr.extend_from_slice(&next.stderr);
-    into.exit_code = next.exit_code;
 }
 
 /// File targets for one command's redirections, resolved against the sandbox.
@@ -389,6 +239,76 @@ impl Registry {
         self.entries.get(command).map(PathBuf::as_path)
     }
 
+    fn expand_command(
+        &self,
+        command: &SimpleCommand,
+        session: &Session,
+    ) -> Result<SimpleCommand, ShellError> {
+        let mut assignments = Vec::with_capacity(command.assignments.len());
+        for (name, raw) in &command.assignments {
+            assignments.push((name.clone(), self.expand(raw, session)?));
+        }
+
+        let mut argv = Vec::with_capacity(command.argv.len());
+        for word in &command.argv {
+            let expanded = self.expand(word, session)?;
+            if has_unquoted_glob(word) {
+                match self.sandbox.glob(&expanded) {
+                    Ok(matches) if !matches.is_empty() => argv.extend(matches),
+                    _ => argv.push(expanded),
+                }
+            } else {
+                argv.push(expanded);
+            }
+        }
+
+        let mut redirects = Vec::with_capacity(command.redirects.len());
+        for redirect in &command.redirects {
+            redirects.push(Redirect {
+                fd: redirect.fd,
+                op: redirect.op,
+                target: self.expand(&redirect.target, session)?,
+            });
+        }
+
+        Ok(SimpleCommand {
+            assignments,
+            argv,
+            redirects,
+        })
+    }
+
+    fn expand(&self, raw: &str, session: &Session) -> Result<String, ShellError> {
+        thread_local! {
+            static DEPTH: Cell<u32> = const { Cell::new(0) };
+        }
+
+        let vars = session.vars.clone();
+        let last_status = session.last_status;
+        let mut subst = |inner: &str| -> Result<String, ExpandError> {
+            let depth = DEPTH.with(|cell| {
+                let next = cell.get() + 1;
+                cell.set(next);
+                next
+            });
+            if depth > 16 {
+                DEPTH.with(|cell| cell.set(cell.get() - 1));
+                return Err(ExpandError("command substitution nesting too deep".into()));
+            }
+            let result = self.run_line_with(inner, &[], &vars);
+            DEPTH.with(|cell| cell.set(cell.get() - 1));
+            let output = result.map_err(|err| ExpandError(err.to_string()))?;
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            while text.ends_with('\n') || text.ends_with('\r') {
+                text.pop();
+            }
+            Ok(text)
+        };
+
+        expand_word_with(raw, &vars, last_status, &mut subst)
+            .map_err(|err| ShellError::Expansion(err.to_string()))
+    }
+
     /// Execute one simple command, applying its redirections.
     pub fn exec(&self, command: &SimpleCommand, stdin: &[u8]) -> Result<CommandOutput, ShellError> {
         let plan = RedirectPlan::build(&command.redirects, &self.sandbox)
@@ -471,7 +391,7 @@ impl Registry {
         let last = pipeline.commands.len();
 
         for (index, command) in pipeline.commands.iter().enumerate() {
-            let expanded = expand_command(command, session, &self.sandbox)?;
+            let expanded = self.expand_command(command, session)?;
 
             if expanded.argv.is_empty() {
                 // Pure assignment: update the session and apply redirects
@@ -640,8 +560,7 @@ impl Registry {
             Command::For { var, words, body } => {
                 let mut result = empty_output();
                 for raw in words {
-                    let expanded = expand_word(raw, &session.vars, session.last_status)
-                        .map_err(|err| ShellError::Expansion(err.to_string()))?;
+                    let expanded = self.expand(raw, session)?;
                     let mut values = vec![expanded.clone()];
                     if has_unquoted_glob(raw) {
                         if let Ok(matches) = self.sandbox.glob(&expanded) {
@@ -659,5 +578,112 @@ impl Registry {
                 Ok(result)
             }
         }
+    }
+}
+
+fn empty_output() -> CommandOutput {
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: 0,
+    }
+}
+
+fn merge_output(into: &mut CommandOutput, next: CommandOutput) {
+    into.stdout.extend_from_slice(&next.stdout);
+    into.stderr.extend_from_slice(&next.stderr);
+    into.exit_code = next.exit_code;
+}
+
+fn builtin(
+    name: &str,
+    argv: &[String],
+    sandbox: &Sandbox,
+) -> Option<Result<CommandOutput, ShellError>> {
+    match name {
+        "true" => Some(Ok(exit_output(0))),
+        "false" => Some(Ok(exit_output(1))),
+        "test" | "[" => Some(Ok(test_builtin(argv, sandbox))),
+        _ => None,
+    }
+}
+
+fn exit_output(code: u32) -> CommandOutput {
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: code,
+    }
+}
+
+fn test_builtin(argv: &[String], sandbox: &Sandbox) -> CommandOutput {
+    let mut args: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
+    if argv[0] == "[" {
+        match args.pop() {
+            Some("]") => {}
+            _ => return test_error("missing ']'"),
+        }
+    }
+
+    let mut negate = false;
+    if args.first() == Some(&"!") {
+        negate = true;
+        args.remove(0);
+    }
+
+    let value = match args.len() {
+        0 => false,
+        1 => !args[0].is_empty(),
+        2 => match args[0] {
+            "-e" => sandbox.resolve_host(args[1], false).is_ok(),
+            "-f" | "-d" => sandbox
+                .resolve_host(args[1], false)
+                .ok()
+                .and_then(|path| std::fs::metadata(path).ok())
+                .is_some_and(|meta| {
+                    if args[0] == "-f" {
+                        meta.is_file()
+                    } else {
+                        meta.is_dir()
+                    }
+                }),
+            "-z" => args[1].is_empty(),
+            "-n" => !args[1].is_empty(),
+            _ => return test_error(&format!("unknown unary operator {}", args[0])),
+        },
+        3 => match args[1] {
+            "=" => args[0] == args[2],
+            "!=" => args[0] != args[2],
+            "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {
+                let left = match args[0].parse::<i64>() {
+                    Ok(value) => value,
+                    Err(_) => return test_error(&format!("integer expected: {}", args[0])),
+                };
+                let right = match args[2].parse::<i64>() {
+                    Ok(value) => value,
+                    Err(_) => return test_error(&format!("integer expected: {}", args[2])),
+                };
+                match args[1] {
+                    "-eq" => left == right,
+                    "-ne" => left != right,
+                    "-lt" => left < right,
+                    "-le" => left <= right,
+                    "-gt" => left > right,
+                    _ => left >= right,
+                }
+            }
+            _ => return test_error(&format!("unknown binary operator {}", args[1])),
+        },
+        _ => return test_error("too many arguments"),
+    };
+
+    exit_output(if value != negate { 0 } else { 1 })
+}
+
+fn test_error(message: &str) -> CommandOutput {
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: format!("test: {message}\n").into_bytes(),
+        exit_code: 2,
     }
 }

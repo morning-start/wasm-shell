@@ -48,7 +48,7 @@ echo $FOO'
 cargo run -q -p shell-cli -- examples/scripts/control.sh
 ```
 
-支持简单命令、`|` 管道、`;`/`&&`/`||` 列表、`if`/`for`/`while`/`until` 控制流、`test`/`[`/`true`/`false` 内置、重定向、`$VAR`/`${VAR}`/`${#VAR}`/`$?`、`FOO=bar` 赋值与 `*`/`?`/`[...]` glob；文件访问默认只读 cwd，多挂载用 `--allow-dir`，写权限用 `--write` 或 `:rw` 显式开启。命令替换、函数、`case`、`break`/`continue`、后台 `&`、`|&` 仍返回 `not supported yet`；展开不做 field splitting。`ls` 支持 `-a`/`-A`/`-1`，始终一行一个（不做 TTY 列布局）；`grep` 支持 `-i/-v/-n/-c/-l/-q/-h/-F/-E/-e`，正则方言是 MoonBit 的 Perl 风格引擎（不是 POSIX BRE/ERE）。
+支持简单命令、`|` 管道、`;`/`&&`/`||` 列表、`if`/`for`/`while`/`until` 控制流、`test`/`[`/`true`/`false` 内置、命令替换 `$(...)`/反引号、重定向、`$VAR`/`${VAR}`/`${#VAR}`/`$?`、`FOO=bar` 赋值与 `*`/`?`/`[...]` glob；文件访问默认只读 cwd，多挂载用 `--allow-dir`，写权限用 `--write` 或 `:rw` 显式开启。函数、`case`、`break`/`continue`、后台 `&`、`|&` 仍返回 `not supported yet`；展开不做 field splitting。`ls` 支持 `-a`/`-A`/`-1`，始终一行一个（不做 TTY 列布局）；`grep` 支持 `-i/-v/-n/-c/-l/-q/-h/-F/-E/-e`，正则方言是 MoonBit 的 Perl 风格引擎（不是 POSIX BRE/ERE）。
 
 测试（组件未构建时自动跳过）：
 

@@ -142,6 +142,6 @@ fn unsupported_syntax_is_exit_2() {
     let err = registry.run_line("echo a & echo b", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 
-    let err = registry.run_line("echo $(date)", &[]).unwrap_err();
+    let err = registry.run_line("echo $((1 + 1))", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 }

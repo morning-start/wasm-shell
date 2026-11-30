@@ -358,10 +358,8 @@ fn validate_parts(parts: &[Node]) -> Result<(), ParseError> {
         match part.kind {
             NodeKind::WordLiteral { .. }
             | NodeKind::ParamExpansion { .. }
-            | NodeKind::ParamLength { .. } => {}
-            NodeKind::CommandSubstitution { .. } => {
-                return Err(ParseError::Unsupported("command substitution".into()))
-            }
+            | NodeKind::ParamLength { .. }
+            | NodeKind::CommandSubstitution { .. } => {}
             NodeKind::ArithmeticExpansion { .. } => {
                 return Err(ParseError::Unsupported("arithmetic expansion".into()))
             }
@@ -609,11 +607,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_command_substitution() {
-        assert!(matches!(
-            parse_line("echo $(date)"),
-            Err(ParseError::Unsupported(_))
-        ));
+    fn accepts_command_substitution() {
+        let items = parse_line("echo $(date)").expect("parses");
+        match &items[0].command {
+            Command::Simple(pipeline) => {
+                assert_eq!(pipeline.commands[0].argv, vec!["echo", "$(date)"])
+            }
+            other => panic!("expected a simple command, got {other:?}"),
+        }
     }
 
     #[test]

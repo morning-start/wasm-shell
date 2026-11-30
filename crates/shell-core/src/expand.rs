@@ -80,14 +80,47 @@ pub fn has_unquoted_glob(raw: &str) -> bool {
     false
 }
 
-/// Expand one raw word.
+/// Expand one raw word. Command substitution is rejected because no
+/// executor is available.
 pub fn expand_word(raw: &str, vars: &Vars, last_status: u32) -> Result<String, ExpandError> {
+    let mut unavailable = |_command: &str| {
+        Err(ExpandError(
+            "command substitution is not available here".into(),
+        ))
+    };
+    expand_word_with(raw, vars, last_status, &mut unavailable)
+}
+
+/// Expand one raw word, resolving `$(...)` through `subst`.
+pub fn expand_word_with(
+    raw: &str,
+    vars: &Vars,
+    last_status: u32,
+    subst: &mut dyn FnMut(&str) -> Result<String, ExpandError>,
+) -> Result<String, ExpandError> {
     let chars: Vec<char> = raw.chars().collect();
     let mut out = String::new();
     let mut i = 0;
 
     while i < chars.len() {
         match chars[i] {
+            '`' => {
+                i += 1;
+                let start = i;
+                while i < chars.len() && chars[i] != '`' {
+                    if chars[i] == '\\' && i + 1 < chars.len() {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    return Err(ExpandError("unterminated backtick substitution".into()));
+                }
+                let inner: String = chars[start..i].iter().collect();
+                let value = subst(&inner)?;
+                out.push_str(&value);
+                i += 1;
+            }
             '\'' => {
                 i += 1;
                 while i < chars.len() && chars[i] != '\'' {
@@ -130,7 +163,7 @@ pub fn expand_word(raw: &str, vars: &Vars, last_status: u32) -> Result<String, E
                         }
                         '$' => {
                             i += 1;
-                            i = expand_dollar(&chars, i, vars, last_status, &mut out)?;
+                            i = expand_dollar(&chars, i, vars, last_status, subst, &mut out)?;
                         }
                         other => {
                             out.push(other);
@@ -150,7 +183,7 @@ pub fn expand_word(raw: &str, vars: &Vars, last_status: u32) -> Result<String, E
             }
             '$' => {
                 i += 1;
-                i = expand_dollar(&chars, i, vars, last_status, &mut out)?;
+                i = expand_dollar(&chars, i, vars, last_status, subst, &mut out)?;
             }
             other => {
                 out.push(other);
@@ -167,6 +200,7 @@ fn expand_dollar(
     mut i: usize,
     vars: &Vars,
     last_status: u32,
+    subst: &mut dyn FnMut(&str) -> Result<String, ExpandError>,
     out: &mut String,
 ) -> Result<usize, ExpandError> {
     if i >= chars.len() {
@@ -175,6 +209,38 @@ fn expand_dollar(
     }
 
     match chars[i] {
+        '(' => {
+            let start = i + 1;
+            let mut j = start;
+            let mut depth = 1usize;
+            let mut quote: Option<char> = None;
+            while j < chars.len() && depth > 0 {
+                let c = chars[j];
+                match quote {
+                    Some(q) => {
+                        if c == q {
+                            quote = None;
+                        } else if c == '\\' && q == '"' {
+                            j += 1;
+                        }
+                    }
+                    None => match c {
+                        '\'' | '"' => quote = Some(c),
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    },
+                }
+                j += 1;
+            }
+            if depth != 0 {
+                return Err(ExpandError("unterminated $(...)".into()));
+            }
+            let inner: String = chars[start..j - 1].iter().collect();
+            let value = subst(&inner)?;
+            out.push_str(&value);
+            Ok(j)
+        }
         '?' => {
             out.push_str(&last_status.to_string());
             Ok(i + 1)
