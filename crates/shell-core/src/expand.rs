@@ -49,6 +49,37 @@ impl fmt::Display for ExpandError {
 
 impl std::error::Error for ExpandError {}
 
+/// True when the raw word contains an unquoted/unescaped glob character.
+pub fn has_unquoted_glob(raw: &str) -> bool {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            '\'' => {
+                i += 1;
+                while i < chars.len() && chars[i] != '\'' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            '"' => {
+                i += 1;
+                while i < chars.len() && chars[i] != '"' {
+                    if chars[i] == '\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            '*' | '?' | '[' => return true,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
 /// Expand one raw word.
 pub fn expand_word(raw: &str, vars: &Vars, last_status: u32) -> Result<String, ExpandError> {
     let chars: Vec<char> = raw.chars().collect();

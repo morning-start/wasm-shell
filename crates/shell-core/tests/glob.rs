@@ -1,0 +1,133 @@
+//! Host-side glob expansion over sandbox mounts.
+
+use std::fs;
+use std::path::PathBuf;
+
+use shell_core::{Access, Mount, Sandbox};
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn registry(root: &std::path::Path) -> shell_core::Registry {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    let sandbox = Sandbox::new(vec![Mount {
+        host: root.to_path_buf(),
+        guest: ".".to_string(),
+        access: Access::ReadOnly,
+    }])
+    .expect("sandbox");
+    let engine = shell_core::engine().expect("engine");
+    shell_core::Registry::discover(engine, modules, sandbox).expect("registry")
+}
+
+fn fixture(tag: &str) -> PathBuf {
+    let dir = temp_dir(tag);
+    fs::write(dir.join("a.txt"), b"A").expect("write");
+    fs::write(dir.join("b.txt"), b"B").expect("write");
+    fs::write(dir.join(".hidden"), b"H").expect("write");
+    fs::create_dir(dir.join("sub")).expect("mkdir");
+    fs::write(dir.join("sub/c.txt"), b"C").expect("write");
+    dir
+}
+
+#[test]
+fn glob_expands_star_and_sorts() {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    if !modules.join("echo/echo.component.wasm").exists() {
+        eprintln!("skipping: build echo first");
+        return;
+    }
+    let dir = fixture("glob-star");
+    let registry = registry(&dir);
+
+    let output = registry.run_line("echo *.txt", &[]).expect("run");
+    assert_eq!(output.stdout, b"a.txt b.txt\n".to_vec());
+
+    let output = registry.run_line("echo *", &[]).expect("run");
+    assert_eq!(output.stdout, b"a.txt b.txt sub\n".to_vec());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn glob_question_and_class() {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    if !modules.join("echo/echo.component.wasm").exists() {
+        eprintln!("skipping: build echo first");
+        return;
+    }
+    let dir = fixture("glob-class");
+    let registry = registry(&dir);
+
+    assert_eq!(
+        registry.run_line("echo ?.txt", &[]).expect("run").stdout,
+        b"a.txt b.txt\n".to_vec()
+    );
+    assert_eq!(
+        registry.run_line("echo [ab].txt", &[]).expect("run").stdout,
+        b"a.txt b.txt\n".to_vec()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quoted_and_unmatched_patterns_stay_literal() {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    if !modules.join("echo/echo.component.wasm").exists() {
+        eprintln!("skipping: build echo first");
+        return;
+    }
+    let dir = fixture("glob-literal");
+    let registry = registry(&dir);
+
+    let output = registry.run_line("echo \"*.txt\"", &[]).expect("run");
+    assert_eq!(output.stdout, b"*.txt\n".to_vec());
+
+    let output = registry.run_line("echo *.md", &[]).expect("run");
+    assert_eq!(output.stdout, b"*.md\n".to_vec());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn glob_in_subdirectory_and_absolute_mount() {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    if !modules.join("cat/cat.component.wasm").exists()
+        || !modules.join("echo/echo.component.wasm").exists()
+    {
+        eprintln!("skipping: build cat and echo first");
+        return;
+    }
+
+    let dir = temp_dir("glob-sub");
+    let data = temp_dir("glob-data");
+    fs::create_dir(dir.join("sub")).expect("mkdir");
+    fs::write(dir.join("sub/c.txt"), b"C").expect("write");
+    fs::write(data.join("x.txt"), b"X").expect("write");
+
+    let sandbox = Sandbox::new(vec![
+        Mount {
+            host: dir.clone(),
+            guest: ".".to_string(),
+            access: Access::ReadOnly,
+        },
+        Mount {
+            host: data.clone(),
+            guest: "/data".to_string(),
+            access: Access::ReadOnly,
+        },
+    ])
+    .expect("sandbox");
+    let engine = shell_core::engine().expect("engine");
+    let registry = shell_core::Registry::discover(engine, modules, sandbox).expect("registry");
+
+    let output = registry.run_line("cat sub/*.txt", &[]).expect("run");
+    assert_eq!(output.stdout, b"C".to_vec());
+
+    let output = registry.run_line("echo /data/*.txt", &[]).expect("run");
+    assert_eq!(output.stdout, b"/data/x.txt\n".to_vec());
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&data);
+}

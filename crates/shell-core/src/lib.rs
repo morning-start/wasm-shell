@@ -170,13 +170,7 @@ impl Sandbox {
         }
     }
 
-    /// Resolve a guest path to a host path, enforcing mount permissions.
-    pub fn resolve_host(&self, guest_path: &str, need_write: bool) -> Result<PathBuf> {
-        let mount = self.mount_for(guest_path)?;
-        if need_write && mount.access != Access::ReadWrite {
-            anyhow::bail!("permission denied: {} (mount is read-only)", guest_path);
-        }
-
+    fn relative_for(mount: &Mount, guest_path: &str) -> String {
         let relative = if mount.guest == "." {
             guest_path
         } else if guest_path == mount.guest {
@@ -188,7 +182,61 @@ impl Sandbox {
                 .strip_prefix(&format!("{}/", mount.guest))
                 .unwrap_or(guest_path)
         };
-        let relative = if relative.is_empty() { "." } else { relative };
+        if relative.is_empty() {
+            ".".to_string()
+        } else {
+            relative.to_string()
+        }
+    }
+
+    /// Expand a guest glob pattern (`*`, `?`, `[...]`) inside one mount.
+    /// Returns guest paths sorted lexicographically; an empty result means
+    /// "no match" (the caller keeps the literal word, like bash).
+    pub fn glob(&self, pattern: &str) -> Result<Vec<String>> {
+        let mount = self.mount_for(pattern)?;
+        let relative = Self::relative_for(mount, pattern);
+        if relative == "." {
+            return Ok(Vec::new());
+        }
+        let components: Vec<String> = relative
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect();
+        if components.is_empty() || components.iter().any(|part| part == "." || part == "..") {
+            return Ok(Vec::new());
+        }
+
+        let mut matches = Vec::new();
+        walk_glob(&mount.host, "", &components, 0, &mut matches)
+            .map_err(|err| anyhow::anyhow!("glob {pattern}: {err}"))?;
+
+        let results = matches
+            .into_iter()
+            .map(|relative| {
+                if pattern.starts_with('/') {
+                    if mount.guest == "/" {
+                        format!("/{relative}")
+                    } else {
+                        format!("{}/{}", mount.guest.trim_end_matches('/'), relative)
+                    }
+                } else {
+                    relative
+                }
+            })
+            .collect();
+        Ok(results)
+    }
+
+    /// Resolve a guest path to a host path, enforcing mount permissions.
+    pub fn resolve_host(&self, guest_path: &str, need_write: bool) -> Result<PathBuf> {
+        let mount = self.mount_for(guest_path)?;
+        if need_write && mount.access != Access::ReadWrite {
+            anyhow::bail!("permission denied: {} (mount is read-only)", guest_path);
+        }
+
+        let relative = Self::relative_for(mount, guest_path);
+        let relative = relative.as_str();
 
         let root = &mount.host;
         let candidate = root.join(relative);
@@ -217,6 +265,125 @@ impl Sandbox {
         }
         Ok(resolved)
     }
+}
+
+fn walk_glob(
+    host: &Path,
+    relative: &str,
+    components: &[String],
+    index: usize,
+    out: &mut Vec<String>,
+) -> std::io::Result<()> {
+    if index == components.len() {
+        out.push(relative.to_string());
+        return Ok(());
+    }
+
+    let component = &components[index];
+    if !has_glob_meta(component) {
+        let next = host.join(component);
+        if next.exists() {
+            let child = join_guest(relative, component);
+            walk_glob(&next, &child, components, index + 1, out)?;
+        }
+        return Ok(());
+    }
+
+    let mut names: Vec<String> = std::fs::read_dir(host)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+
+    for name in names {
+        if name.starts_with('.') && !component.starts_with('.') {
+            continue;
+        }
+        if !match_component(component, &name) {
+            continue;
+        }
+        let next = host.join(&name);
+        if index + 1 == components.len() || next.is_dir() {
+            let child = join_guest(relative, &name);
+            walk_glob(&next, &child, components, index + 1, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn join_guest(base: &str, name: &str) -> String {
+    if base.is_empty() {
+        name.to_string()
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+fn has_glob_meta(text: &str) -> bool {
+    text.chars().any(|c| c == '*' || c == '?' || c == '[')
+}
+
+fn match_component(pattern: &str, name: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    match_here(&pattern, &name)
+}
+
+fn match_here(pattern: &[char], name: &[char]) -> bool {
+    if pattern.is_empty() {
+        return name.is_empty();
+    }
+    match pattern[0] {
+        '*' => {
+            match_here(&pattern[1..], name) || (!name.is_empty() && match_here(pattern, &name[1..]))
+        }
+        '?' => !name.is_empty() && match_here(&pattern[1..], &name[1..]),
+        '[' => {
+            if name.is_empty() {
+                return false;
+            }
+            if let Some((matched, next)) = match_class(pattern, name[0]) {
+                matched && match_here(&pattern[next..], &name[1..])
+            } else {
+                name[0] == '[' && match_here(&pattern[1..], &name[1..])
+            }
+        }
+        literal => !name.is_empty() && name[0] == literal && match_here(&pattern[1..], &name[1..]),
+    }
+}
+
+/// Returns (matched, index just after ']').
+fn match_class(pattern: &[char], candidate: char) -> Option<(bool, usize)> {
+    let mut index = 1;
+    let mut negate = false;
+    if index < pattern.len() && (pattern[index] == '!' || pattern[index] == '^') {
+        negate = true;
+        index += 1;
+    }
+    let mut matched = false;
+    let mut any = false;
+
+    while index < pattern.len() && pattern[index] != ']' {
+        any = true;
+        let start = pattern[index];
+        if index + 2 < pattern.len() && pattern[index + 1] == '-' && pattern[index + 2] != ']' {
+            let end = pattern[index + 2];
+            if start <= candidate && candidate <= end {
+                matched = true;
+            }
+            index += 3;
+        } else {
+            if start == candidate {
+                matched = true;
+            }
+            index += 1;
+        }
+    }
+
+    if index >= pattern.len() || !any {
+        return None;
+    }
+    Some((matched != negate, index + 1))
 }
 
 fn overlaps(left: &str, right: &str) -> bool {

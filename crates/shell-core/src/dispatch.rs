@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use wasmtime::Engine;
 
-use crate::expand::{expand_word, Vars};
+use crate::expand::{expand_word, has_unquoted_glob, Vars};
 use crate::parse::{self, ListOp, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand};
 use crate::{CommandOutput, Module, Sandbox};
 
@@ -73,7 +73,11 @@ impl Session {
     }
 }
 
-fn expand_command(command: &SimpleCommand, session: &Session) -> Result<SimpleCommand, ShellError> {
+fn expand_command(
+    command: &SimpleCommand,
+    session: &Session,
+    sandbox: &Sandbox,
+) -> Result<SimpleCommand, ShellError> {
     let mut assignments = Vec::with_capacity(command.assignments.len());
     for (name, raw) in &command.assignments {
         let value = expand_word(raw, &session.vars, session.last_status)
@@ -83,10 +87,17 @@ fn expand_command(command: &SimpleCommand, session: &Session) -> Result<SimpleCo
 
     let mut argv = Vec::with_capacity(command.argv.len());
     for word in &command.argv {
-        argv.push(
-            expand_word(word, &session.vars, session.last_status)
-                .map_err(|err| ShellError::Expansion(err.to_string()))?,
-        );
+        let expanded = expand_word(word, &session.vars, session.last_status)
+            .map_err(|err| ShellError::Expansion(err.to_string()))?;
+        let glob = has_unquoted_glob(word);
+        if glob {
+            match sandbox.glob(&expanded) {
+                Ok(matches) if !matches.is_empty() => argv.extend(matches),
+                _ => argv.push(expanded),
+            }
+        } else {
+            argv.push(expanded);
+        }
     }
 
     let mut redirects = Vec::with_capacity(command.redirects.len());
@@ -335,7 +346,7 @@ impl Registry {
         let last = pipeline.commands.len();
 
         for (index, command) in pipeline.commands.iter().enumerate() {
-            let expanded = expand_command(command, session)?;
+            let expanded = expand_command(command, session, &self.sandbox)?;
 
             if expanded.argv.is_empty() {
                 // Pure assignment: update the session and apply redirects
