@@ -41,6 +41,10 @@ modules/<name>/
 
 宿主每次调用只给**只读 cwd**；绝对路径和 `..` 越界会被拒绝，模块要把 `ErrorCode` 转成 stderr + 非零退出码，而不是 `Err(...)`。WASI 版本必须与 wasmtime-wasi 一致（0.2.12），换版本需要同时换 `wit/deps` 和宿主依赖。
 
+### 第三方 MoonBit 依赖（以 `grep` 的 regexp 为例）
+
+`moon add moonbitlang/regexp` 会写进 `moon.mod`；但 `wit-bindgen` 每次会重写 `moon.mod`，所以构建脚本在生成前备份、生成后还原。生成包的 `moon.pkg` 里还要注入 `"moonbitlang/regexp" @regexp`，脚本通过检查 `moon.mod` 是否含该依赖来决定。`.mooncakes/` 是下载缓存，已加入 `.gitignore`。
+
 ## 新建一个 MoonBit 模块
 
 仓库里的 `echo` 就是按下面步骤建的，可以对照 [modules/echo](../modules/echo/) 看结果：
@@ -111,6 +115,7 @@ pub fn exec(args : Array[String]) -> Result[CommandOutput, String] {
 | `cat`（含 WASI fs） | 19,407 B | < 50 KB |
 | `echo` | 12,123 B | < 50 KB |
 | `ls`（WASI 目录遍历） | 27,793 B | < 50 KB |
+| `grep`（含 regexp 引擎） | 205,346 B | < 500 KB |
 | 基础文本模块 | — | < 100 KB |
 | 含正则/网络 | — | 单独评估 |
 

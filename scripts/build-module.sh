@@ -25,7 +25,15 @@ cp -R "$root/wit" "$module_dir/"
 
 cd "$module_dir"
 echo "==> wit-bindgen moonbit (world: $world)"
+# wit-bindgen rewrites moon.mod; keep user dependencies (e.g. regexp).
+moon_mod_backup=""
+if [ -f "$module_dir/moon.mod" ]; then
+    moon_mod_backup="$(cat "$module_dir/moon.mod")"
+fi
 "$wit_bindgen" moonbit wit --out-dir . --project-name "$name" -w "$world" --derive-eq --derive-debug --derive-error
+if [ -n "$moon_mod_backup" ]; then
+    printf '%s\n' "$moon_mod_backup" > "$module_dir/moon.mod"
+fi
 
 # wit-bindgen rewrites the generated package files on every run, so helper
 # imports are re-added here instead of being hand-edited.
@@ -34,11 +42,16 @@ for pkg in "$module_dir"/gen/interface/*/*/*/moon.pkg; do
     if grep -q "encoding/utf8" "$pkg"; then
         continue
     fi
+    header='import {\n'
     if [ "$world" = "shell-guest" ]; then
-        printf 'import {\n  "%s/interface/wasi/filesystem/preopens" @preopens,\n  "%s/interface/wasi/filesystem/types" @types,\n  "moonbitlang/core/encoding/utf8" @utf8,\n}\n\n' "$name" "$name" | cat - "$pkg" > "$pkg.tmp"
-    else
-        printf 'import {\n  "moonbitlang/core/encoding/utf8" @utf8,\n}\n\n' | cat - "$pkg" > "$pkg.tmp"
+        header="$header  \"$name/interface/wasi/filesystem/preopens\" @preopens,\n"
+        header="$header  \"$name/interface/wasi/filesystem/types\" @types,\n"
     fi
+    if grep -q "moonbitlang/regexp" "$module_dir/moon.mod" 2>/dev/null; then
+        header="$header  \"moonbitlang/regexp\" @regexp,\n"
+    fi
+    header="$header  \"moonbitlang/core/encoding/utf8\" @utf8,\n}\n\n"
+    printf "$header" | cat - "$pkg" > "$pkg.tmp"
     mv "$pkg.tmp" "$pkg"
 done
 

@@ -40,8 +40,12 @@ Copy-Item (Join-Path $root "wit") $moduleDir -Recurse -Force
 Push-Location $moduleDir
 try {
     Write-Host "==> wit-bindgen moonbit"
+    # wit-bindgen rewrites moon.mod; keep user dependencies (e.g. regexp).
+    $moonModPath = Join-Path $moduleDir "moon.mod"
+    $savedMoonMod = if (Test-Path $moonModPath) { [System.IO.File]::ReadAllText($moonModPath) } else { $null }
     & $witBindgen moonbit wit --out-dir . --project-name $Name -w $world --derive-eq --derive-debug --derive-error
     if ($LASTEXITCODE -ne 0) { throw "wit-bindgen failed with exit code $LASTEXITCODE" }
+    if ($null -ne $savedMoonMod) { [System.IO.File]::WriteAllText($moonModPath, $savedMoonMod) }
 
     # wit-bindgen rewrites the generated package files on every run, so the
     # UTF-8 helper import is re-added here instead of being hand-edited.
@@ -54,6 +58,10 @@ try {
             if ($world -eq "shell-guest") {
                 $lines += '  "' + $Name + '/interface/wasi/filesystem/preopens" @preopens,'
                 $lines += '  "' + $Name + '/interface/wasi/filesystem/types" @types,'
+            }
+            $moonMod = Join-Path $moduleDir "moon.mod"
+            if ((Test-Path $moonMod) -and ((Get-Content $moonMod -Raw) -match "moonbitlang/regexp")) {
+                $lines += '  "moonbitlang/regexp" @regexp,'
             }
             $lines += '  "moonbitlang/core/encoding/utf8" @utf8,'
             $lines += "}"

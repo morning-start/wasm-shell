@@ -2,7 +2,7 @@
 
 以 **Bash 语法为前端、Wasm 组件为执行单元**的跨平台 Shell。同一批模块脱离开 Shell 后，仍是 Agent 可调用的系统交互能力。
 
-**现状：里程碑 1 完成，里程碑 2 进行中。** 已有 `cat`、`echo`、`ls` 三个 MoonBit 模块；宿主用 Rable 解析简单命令与管道、按注册表调度，契约 v0.2 用字节流传递 stdin/stdout。`cat` 与 `ls` 通过 WASI preopen 访问真实文件（默认只读 cwd，可用 `--root` 指定，越界拒绝）。重定向、变量展开、`grep`、REPL 尚未支持，遇到时会明确报错而不是静默失败。计划见 [路线图](docs/09-roadmap.md)。
+**现状：里程碑 1 完成，里程碑 2 进行中。** 已有 `cat`、`echo`、`ls`、`grep` 四个 MoonBit 模块；宿主用 Rable 解析简单命令与管道、按注册表调度，契约 v0.2 用字节流传递 stdin/stdout。`cat`、`ls`、`grep` 通过 WASI preopen 访问真实文件（默认只读 cwd，可用 `--root` 指定，越界拒绝）。重定向、变量展开、多挂载、REPL 尚未支持，遇到时会明确报错而不是静默失败。计划见 [路线图](docs/09-roadmap.md)。
 
 ## 快速开始
 
@@ -37,9 +37,11 @@ cargo run -q -p shell-cli -- -c "cat ../outside.txt" # permission denied，退�
 cargo run -q -p shell-cli -- -c "ls"                 # 列目录（默认隐藏点文件）
 cargo run -q -p shell-cli -- -c "ls -a"
 cargo run -q -p shell-cli -- --root modules -c "ls"  # 换一个只读根
+cargo run -q -p shell-cli -- -c "grep -n wasm README.md"
+cargo run -q -p shell-cli -- -c "echo hello | grep -i HELLO"
 ```
 
-支持简单命令与 `|` 管道；文件访问默认只读 cwd，绝对路径与 `..` 越界会被拒绝。`>`、`$VAR`、`;`、`|&` 仍返回 `not supported yet`（退出码 2）。`ls` 支持 `-a`/`-A`/`-1`，始终一行一个（不做 TTY 列布局）。
+支持简单命令与 `|` 管道；文件访问默认只读 cwd，绝对路径与 `..` 越界会被拒绝。`>`、`$VAR`、`;`、`|&` 仍返回 `not supported yet`（退出码 2）。`ls` 支持 `-a`/`-A`/`-1`，始终一行一个（不做 TTY 列布局）；`grep` 支持 `-i/-v/-n/-c/-l/-q/-h/-F/-E/-e`，正则方言是 MoonBit 的 Perl 风格引擎（不是 POSIX BRE/ERE）。
 
 测试（组件未构建时自动跳过）：
 
@@ -56,7 +58,7 @@ wasm-shell/
 ├── crates/
 │   ├── shell-core/             # bindgen、组件加载与调用
 │   └── shell-cli/              # 薄二进制
-├── modules/{cat,echo,ls}/      # 独立 MoonBit 组件项目
+├── modules/{cat,echo,ls,grep}/ # 独立 MoonBit 组件项目
 ├── scripts/                    # 生成绑定 → 构建 → 组件化
 └── docs/                       # 需求、契约、安全、路线图、ADR
 ```
@@ -89,7 +91,7 @@ wasm-shell/
 
 ## 下一步
 
-1. `grep` 与多挂载 preopen（多目录、读写）；
+1. 多挂载 preopen（多目录、读写）与 `--allow-dir`；
 2. 扩展执行器：重定向、变量展开、`set -e`；
 3. REPL / 脚本文件入口，`ShellState` 接入 env。
 

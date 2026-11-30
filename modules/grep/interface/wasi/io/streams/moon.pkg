@@ -1,0 +1,6 @@
+import {
+  "grep/interface/wasi/io/error" @error,
+  "grep/interface/wasi/io/poll" @poll,
+}
+
+warnings = "-44"

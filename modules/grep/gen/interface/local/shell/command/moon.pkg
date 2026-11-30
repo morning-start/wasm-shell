@@ -1,0 +1,8 @@
+import {
+  "grep/interface/wasi/filesystem/preopens" @preopens,
+  "grep/interface/wasi/filesystem/types" @types,
+  "moonbitlang/regexp" @regexp,
+  "moonbitlang/core/encoding/utf8" @utf8,
+}
+
+warnings = "-44"

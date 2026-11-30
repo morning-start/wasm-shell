@@ -1,0 +1,7 @@
+import {
+  "grep/interface/wasi/clocks/wall-clock" @wall-clock,
+  "grep/interface/wasi/io/error" @error,
+  "grep/interface/wasi/io/streams" @streams,
+}
+
+warnings = "-44"

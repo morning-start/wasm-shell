@@ -4,3 +4,4 @@ modules/*/wit/
 modules/*/*.core.wasm
 modules/*/*.component.wasm
 *.log
+.mooncakes/
