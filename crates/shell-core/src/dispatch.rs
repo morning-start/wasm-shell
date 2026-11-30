@@ -83,6 +83,7 @@ pub struct Session {
     pub functions: BTreeMap<String, Vec<ListItem>>,
     pub function_depth: u32,
     pub return_requested: Option<u32>,
+    pub pipefail: bool,
 }
 
 impl Session {
@@ -97,6 +98,7 @@ impl Session {
             functions: BTreeMap::new(),
             function_depth: 0,
             return_requested: None,
+            pipefail: false,
         }
     }
 }
@@ -463,6 +465,7 @@ impl Registry {
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
         let mut input = stdin.to_vec();
         let mut stderr = Vec::new();
+        let mut pipe_status = 0;
         let last = pipeline.commands.len();
 
         for (index, command) in pipeline.commands.iter().enumerate() {
@@ -521,12 +524,36 @@ impl Registry {
             }
 
             if expanded.argv.first().map(String::as_str) == Some("set") {
-                for arg in expanded.argv.iter().skip(1) {
-                    match arg.as_str() {
+                let args = &expanded.argv[1..];
+                let mut index = 0;
+                while index < args.len() {
+                    match args[index].as_str() {
                         "-e" => session.errexit = true,
                         "+e" => session.errexit = false,
                         "-u" => session.vars.set_nounset(true),
                         "+u" => session.vars.set_nounset(false),
+                        "-o" | "+o" => {
+                            let enabled = args[index] == "-o";
+                            index += 1;
+                            match args.get(index).map(String::as_str) {
+                                Some("pipefail") => session.pipefail = enabled,
+                                Some(other) => {
+                                    return Ok(CommandOutput {
+                                        stdout: Vec::new(),
+                                        stderr: format!("set: unsupported option {other}\n")
+                                            .into_bytes(),
+                                        exit_code: 2,
+                                    })
+                                }
+                                None => {
+                                    return Ok(CommandOutput {
+                                        stdout: Vec::new(),
+                                        stderr: b"set: -o requires an option name\n".to_vec(),
+                                        exit_code: 2,
+                                    })
+                                }
+                            }
+                        }
                         other => {
                             return Ok(CommandOutput {
                                 stdout: Vec::new(),
@@ -535,6 +562,7 @@ impl Registry {
                             })
                         }
                     }
+                    index += 1;
                 }
                 return Ok(CommandOutput {
                     stdout: Vec::new(),
@@ -625,13 +653,21 @@ impl Registry {
 
             let output = self.exec(&expanded, &input, &sandbox)?;
             session.last_status = output.exit_code;
+            if output.exit_code != 0 {
+                pipe_status = output.exit_code;
+            }
             stderr.extend_from_slice(&output.stderr);
             input = output.stdout;
             if index + 1 == last {
+                let exit_code = if session.pipefail && pipe_status != 0 {
+                    pipe_status
+                } else {
+                    output.exit_code
+                };
                 return Ok(CommandOutput {
                     stdout: input,
                     stderr,
-                    exit_code: output.exit_code,
+                    exit_code,
                 });
             }
         }

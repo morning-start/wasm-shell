@@ -62,10 +62,11 @@
 - `set -u`/`set +u`（未绑定变量报错）；
 - Windows 长路径：canonicalize 失败时回退到扩展长度前缀；
 - `/tmp` 默认只读映射（CLI 层自动挂载，显式 `:rw` 可覆盖）；
-- 函数定义/调用：位置参数绑定与恢复、递归上限、`return`。
+- 函数定义/调用：位置参数绑定与恢复、递归上限、`return`；
+- `set -o pipefail`：管道任一段非零提升为整体状态。
 - `--root <dir>` 可配置只读根；
 - `shell-cli -c` 与 `-l` 两个入口；
-- 91 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd + 2 loop + 1 case + 1 errexit + 1 nounset + 1 longpath + 1 function + 1 return）。
+- 92 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd + 2 loop + 1 case + 1 errexit + 1 nounset + 1 longpath + 1 function + 1 return + 1 pipefail）。
 
 | 工作项 | 状态 | 验收 |
 | --- | --- | --- |
