@@ -52,13 +52,19 @@ pub struct Mount {
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub mounts: Vec<Mount>,
+    /// Canonical host directory of the "." (cwd) mount. Never changes when
+    /// `with_cwd` derives a per-command view.
+    pub root_host: PathBuf,
 }
 
 impl Sandbox {
     pub fn read_only(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        let root = root.canonicalize().unwrap_or(root);
         Self {
+            root_host: root.clone(),
             mounts: vec![Mount {
-                host: root.into(),
+                host: root,
                 guest: ".".to_string(),
                 access: Access::ReadOnly,
             }],
@@ -138,7 +144,55 @@ impl Sandbox {
             }
         }
 
-        Ok(Self { mounts: validated })
+        let root_host = validated
+            .iter()
+            .find(|mount| mount.guest == ".")
+            .expect("checked above")
+            .host
+            .clone();
+        Ok(Self {
+            mounts: validated,
+            root_host,
+        })
+    }
+
+    /// Derive a view whose "." mount points at `cwd` (a guest path such as
+    /// "/" or "/sub"). Absolute mounts are unchanged. The path must stay
+    /// inside the original root.
+    pub fn with_cwd(&self, cwd: &str) -> Result<Self> {
+        if !cwd.starts_with('/') {
+            anyhow::bail!("cwd must be an absolute guest path: {cwd}");
+        }
+        if cwd.split('/').any(|part| part == "..") {
+            anyhow::bail!("cwd must not contain '..': {cwd}");
+        }
+
+        let relative = cwd.trim_start_matches('/');
+        let candidate = if relative.is_empty() {
+            self.root_host.clone()
+        } else {
+            self.root_host.join(relative)
+        };
+        let candidate = candidate
+            .canonicalize()
+            .map_err(|err| anyhow::anyhow!("cd {cwd}: {err}"))?;
+        if !candidate.starts_with(&self.root_host) {
+            anyhow::bail!("permission denied: cd {cwd} escapes the sandbox");
+        }
+        if !candidate.is_dir() {
+            anyhow::bail!("cd {cwd}: not a directory");
+        }
+
+        let mut mounts = self.mounts.clone();
+        for mount in &mut mounts {
+            if mount.guest == "." {
+                mount.host = candidate.clone();
+            }
+        }
+        Ok(Self {
+            mounts,
+            root_host: self.root_host.clone(),
+        })
     }
 
     pub fn cwd_mount(&self) -> &Mount {

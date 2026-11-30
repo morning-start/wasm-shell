@@ -72,6 +72,7 @@ pub struct Session {
     pub vars: Vars,
     pub last_status: u32,
     pub exit_requested: Option<u32>,
+    pub cwd: String,
 }
 
 impl Session {
@@ -80,6 +81,7 @@ impl Session {
             vars: vars.clone(),
             last_status: 0,
             exit_requested: None,
+            cwd: "/".to_string(),
         }
     }
 }
@@ -247,6 +249,7 @@ impl Registry {
         &self,
         command: &SimpleCommand,
         session: &Session,
+        sandbox: &Sandbox,
     ) -> Result<SimpleCommand, ShellError> {
         let mut assignments = Vec::with_capacity(command.assignments.len());
         for (name, raw) in &command.assignments {
@@ -256,7 +259,7 @@ impl Registry {
         let mut argv = Vec::with_capacity(command.argv.len());
         for word in &command.argv {
             let fields = self.expand_fields(word, session)?;
-            argv.extend(self.glob_fields(word, fields)?);
+            argv.extend(self.glob_fields(word, fields, sandbox)?);
         }
 
         let mut redirects = Vec::with_capacity(command.redirects.len());
@@ -278,6 +281,7 @@ impl Registry {
     fn substitution<'a>(
         &'a self,
         vars: &'a Vars,
+        cwd: String,
     ) -> impl FnMut(&str) -> Result<String, ExpandError> + 'a {
         thread_local! {
             static DEPTH: Cell<u32> = const { Cell::new(0) };
@@ -293,7 +297,9 @@ impl Registry {
                 DEPTH.with(|cell| cell.set(cell.get() - 1));
                 return Err(ExpandError("command substitution nesting too deep".into()));
             }
-            let result = self.run_line_with(inner, &[], vars);
+            let mut child = Session::new(vars);
+            child.cwd = cwd.clone();
+            let result = self.run_line_in_session(inner, &[], &mut child);
             DEPTH.with(|cell| cell.set(cell.get() - 1));
             let output = result.map_err(|err| ExpandError(err.to_string()))?;
             let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -305,25 +311,30 @@ impl Registry {
     }
 
     fn expand(&self, raw: &str, session: &Session) -> Result<String, ShellError> {
-        let mut subst = self.substitution(&session.vars);
+        let mut subst = self.substitution(&session.vars, session.cwd.clone());
         expand_word_with(raw, &session.vars, session.last_status, &mut subst)
             .map_err(|err| ShellError::Expansion(err.to_string()))
     }
 
     fn expand_fields(&self, raw: &str, session: &Session) -> Result<Vec<String>, ShellError> {
-        let mut subst = self.substitution(&session.vars);
+        let mut subst = self.substitution(&session.vars, session.cwd.clone());
         expand_fields(raw, &session.vars, session.last_status, &mut subst)
             .map_err(|err| ShellError::Expansion(err.to_string()))
     }
 
-    fn glob_fields(&self, raw: &str, fields: Vec<String>) -> Result<Vec<String>, ShellError> {
+    fn glob_fields(
+        &self,
+        raw: &str,
+        fields: Vec<String>,
+        sandbox: &Sandbox,
+    ) -> Result<Vec<String>, ShellError> {
         if word_has_quote(raw) {
             return Ok(fields);
         }
         let mut out = Vec::new();
         for field in fields {
             if has_unquoted_glob(raw) || field_has_glob(&field) {
-                match self.sandbox.glob(&field) {
+                match sandbox.glob(&field) {
                     Ok(matches) if !matches.is_empty() => out.extend(matches),
                     _ => out.push(field),
                 }
@@ -335,8 +346,13 @@ impl Registry {
     }
 
     /// Execute one simple command, applying its redirections.
-    pub fn exec(&self, command: &SimpleCommand, stdin: &[u8]) -> Result<CommandOutput, ShellError> {
-        let plan = RedirectPlan::build(&command.redirects, &self.sandbox)
+    pub fn exec(
+        &self,
+        command: &SimpleCommand,
+        stdin: &[u8],
+        sandbox: &Sandbox,
+    ) -> Result<CommandOutput, ShellError> {
+        let plan = RedirectPlan::build(&command.redirects, sandbox)
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
         let stdin = plan
             .read_stdin(stdin)
@@ -350,7 +366,7 @@ impl Registry {
             .first()
             .ok_or(ShellError::Parse(ParseError::Empty))?;
 
-        if let Some(result) = builtin(name, &command.argv, &self.sandbox) {
+        if let Some(result) = builtin(name, &command.argv, sandbox) {
             let output = result?;
             return self.finish(plan, output, stdout_file, stderr_file);
         }
@@ -365,7 +381,7 @@ impl Registry {
         })?;
 
         let output = module
-            .exec(&self.engine, &command.argv, &stdin, &self.sandbox)
+            .exec(&self.engine, &command.argv, &stdin, sandbox)
             .map_err(|source| ShellError::Module {
                 command: name.clone(),
                 source,
@@ -426,12 +442,45 @@ impl Registry {
         stdin: &[u8],
         session: &mut Session,
     ) -> Result<CommandOutput, ShellError> {
+        let sandbox = self
+            .sandbox
+            .with_cwd(&session.cwd)
+            .map_err(|err| ShellError::Redirect(err.to_string()))?;
         let mut input = stdin.to_vec();
         let mut stderr = Vec::new();
         let last = pipeline.commands.len();
 
         for (index, command) in pipeline.commands.iter().enumerate() {
-            let expanded = self.expand_command(command, session)?;
+            let expanded = self.expand_command(command, session, &sandbox)?;
+
+            if expanded.argv.first().map(String::as_str) == Some("pwd") {
+                return Ok(CommandOutput {
+                    stdout: format!("{}\n", session.cwd).into_bytes(),
+                    stderr: Vec::new(),
+                    exit_code: 0,
+                });
+            }
+
+            if expanded.argv.first().map(String::as_str) == Some("cd") {
+                let target = expanded.argv.get(1).map(String::as_str).unwrap_or("/");
+                let next = normalize_cwd(&session.cwd, target);
+                return match self.sandbox.with_cwd(&next) {
+                    Ok(_) => {
+                        session.cwd = next;
+                        session.last_status = 0;
+                        Ok(CommandOutput {
+                            stdout: Vec::new(),
+                            stderr: Vec::new(),
+                            exit_code: 0,
+                        })
+                    }
+                    Err(err) => Ok(CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: format!("cd: {err}\n").into_bytes(),
+                        exit_code: 1,
+                    }),
+                };
+            }
 
             if expanded.argv.first().map(String::as_str) == Some("exit") {
                 let code = expanded
@@ -453,7 +502,7 @@ impl Registry {
                 for (name, value) in &expanded.assignments {
                     session.vars.set(name.clone(), value.clone());
                 }
-                let plan = RedirectPlan::build(&expanded.redirects, &self.sandbox)
+                let plan = RedirectPlan::build(&expanded.redirects, &sandbox)
                     .map_err(|err| ShellError::Redirect(err.to_string()))?;
                 plan.open_outputs()
                     .map_err(|err| ShellError::Redirect(err.to_string()))?;
@@ -469,7 +518,7 @@ impl Registry {
                 continue;
             }
 
-            let output = self.exec(&expanded, &input)?;
+            let output = self.exec(&expanded, &input, &sandbox)?;
             session.last_status = output.exit_code;
             stderr.extend_from_slice(&output.stderr);
             input = output.stdout;
@@ -632,10 +681,14 @@ impl Registry {
                 Ok(result)
             }
             Command::For { var, words, body } => {
+                let sandbox = self
+                    .sandbox
+                    .with_cwd(&session.cwd)
+                    .map_err(|err| ShellError::Redirect(err.to_string()))?;
                 let mut result = empty_output();
                 for raw in words {
                     let fields = self.expand_fields(raw, session)?;
-                    let values = self.glob_fields(raw, fields)?;
+                    let values = self.glob_fields(raw, fields, &sandbox)?;
                     for value in values {
                         session.vars.set(var.clone(), value);
                         let out = self.exec_items(body, stdin, session)?;
@@ -766,4 +819,22 @@ fn test_error(message: &str) -> CommandOutput {
         stderr: format!("test: {message}\n").into_bytes(),
         exit_code: 2,
     }
+}
+
+fn normalize_cwd(cwd: &str, target: &str) -> String {
+    let mut parts: Vec<&str> = if target.starts_with('/') {
+        Vec::new()
+    } else {
+        cwd.split('/').filter(|part| !part.is_empty()).collect()
+    };
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    format!("/{}", parts.join("/"))
 }
