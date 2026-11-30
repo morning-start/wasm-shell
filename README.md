@@ -46,6 +46,8 @@ cargo run -q -p shell-cli -- --env HOME -c 'echo "$HOME/x"'
 cargo run -q -p shell-cli -- -c 'FOO=bar
 echo $FOO'
 cargo run -q -p shell-cli -- examples/scripts/control.sh
+cargo run -q -p shell-cli -- examples/scripts/control.sh alpha beta
+cargo run -q -p shell-cli -- -i
 ```
 
 支持简单命令、`|` 管道、`;`/`&&`/`||` 列表、`if`/`for`/`while`/`until` 控制流、`test`/`[`/`true`/`false` 内置、命令替换 `$(...)`/反引号、未加引号展开的 field splitting、重定向、`$VAR`/`${VAR}`/`${#VAR}`/`$?`、`FOO=bar` 赋值与 `*`/`?`/`[...]` glob；文件访问默认只读 cwd，多挂载用 `--allow-dir`，写权限用 `--write` 或 `:rw` 显式开启。函数、`case`、`break`/`continue`、后台 `&`、`|&` 仍返回 `not supported yet`；field splitting 只区分“整词有引号/无引号”，未做逐段 IFS。`ls` 支持 `-a`/`-A`/`-1`，始终一行一个（不做 TTY 列布局）；`grep` 支持 `-i/-v/-n/-c/-l/-q/-h/-F/-E/-e`，正则方言是 MoonBit 的 Perl 风格引擎（不是 POSIX BRE/ERE）。

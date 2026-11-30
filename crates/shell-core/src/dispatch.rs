@@ -29,6 +29,7 @@ pub enum ShellError {
     },
     Redirect(String),
     Expansion(String),
+    Exit(u32),
 }
 
 impl ShellError {
@@ -39,6 +40,7 @@ impl ShellError {
             ShellError::Module { .. } => 70,
             ShellError::Redirect(_) => 1,
             ShellError::Expansion(_) => 2,
+            ShellError::Exit(code) => *code as i32,
         }
     }
 }
@@ -51,6 +53,7 @@ impl fmt::Display for ShellError {
             ShellError::Module { command, source } => write!(f, "{command}: {source}"),
             ShellError::Redirect(message) => write!(f, "{message}"),
             ShellError::Expansion(message) => write!(f, "{message}"),
+            ShellError::Exit(code) => write!(f, "exit {code}"),
         }
     }
 }
@@ -68,6 +71,7 @@ impl From<ParseError> for ShellError {
 pub struct Session {
     pub vars: Vars,
     pub last_status: u32,
+    pub exit_requested: Option<u32>,
 }
 
 impl Session {
@@ -75,6 +79,7 @@ impl Session {
         Self {
             vars: vars.clone(),
             last_status: 0,
+            exit_requested: None,
         }
     }
 }
@@ -428,6 +433,20 @@ impl Registry {
         for (index, command) in pipeline.commands.iter().enumerate() {
             let expanded = self.expand_command(command, session)?;
 
+            if expanded.argv.first().map(String::as_str) == Some("exit") {
+                let code = expanded
+                    .argv
+                    .get(1)
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .unwrap_or(0);
+                session.exit_requested = Some(code);
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    exit_code: code,
+                });
+            }
+
             if expanded.argv.is_empty() {
                 // Pure assignment: update the session and apply redirects
                 // (bash creates/truncates the target even for assignments).
@@ -482,9 +501,20 @@ impl Registry {
         stdin: &[u8],
         vars: &Vars,
     ) -> Result<CommandOutput, ShellError> {
-        let items = parse::parse_line(line)?;
         let mut session = Session::new(vars);
-        self.exec_items(&items, stdin, &mut session)
+        self.run_line_in_session(line, stdin, &mut session)
+    }
+
+    /// Execute a line against an existing session, preserving variables,
+    /// `$?` and the positional parameters across calls (used by the REPL).
+    pub fn run_line_in_session(
+        &self,
+        line: &str,
+        stdin: &[u8],
+        session: &mut Session,
+    ) -> Result<CommandOutput, ShellError> {
+        let items = parse::parse_line(line)?;
+        self.exec_items(&items, stdin, session)
     }
 
     fn exec_items(
@@ -506,6 +536,9 @@ impl Registry {
                         stderr.extend_from_slice(&output.stderr);
                         exit_code = output.exit_code;
                         session.last_status = exit_code;
+                        if session.exit_requested.is_some() {
+                            break;
+                        }
                     }
                     Err(err @ (ShellError::NotFound(_) | ShellError::Module { .. })) => {
                         let message = format!("wasm-shell: {err}\n");
@@ -555,6 +588,9 @@ impl Registry {
                     let body = self.exec_items(branch, stdin, session)?;
                     merge_output(&mut result, body);
                 }
+                if let Some(code) = session.exit_requested {
+                    result.exit_code = code;
+                }
                 Ok(result)
             }
             Command::While {
@@ -586,6 +622,9 @@ impl Registry {
                     let body = self.exec_items(body, stdin, session)?;
                     last_body_status = body.exit_code;
                     merge_output(&mut result, body);
+                    if session.exit_requested.is_some() {
+                        break;
+                    }
                 }
                 if !limited {
                     result.exit_code = last_body_status;
@@ -601,6 +640,12 @@ impl Registry {
                         session.vars.set(var.clone(), value);
                         let out = self.exec_items(body, stdin, session)?;
                         merge_output(&mut result, out);
+                        if session.exit_requested.is_some() {
+                            break;
+                        }
+                    }
+                    if session.exit_requested.is_some() {
+                        break;
                     }
                 }
                 Ok(result)
@@ -632,6 +677,13 @@ fn builtin(
         "true" => Some(Ok(exit_output(0))),
         "false" => Some(Ok(exit_output(1))),
         "test" | "[" => Some(Ok(test_builtin(argv, sandbox))),
+        "exit" => {
+            let code = argv
+                .get(1)
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(0);
+            Some(Err(ShellError::Exit(code)))
+        }
         _ => None,
     }
 }

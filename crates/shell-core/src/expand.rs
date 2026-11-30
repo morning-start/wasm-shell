@@ -329,9 +329,12 @@ fn expand_dollar(
             Ok(i)
         }
         c if c.is_ascii_digit() => {
+            let start = i;
             while i < chars.len() && chars[i].is_ascii_digit() {
                 i += 1;
             }
+            let name: String = chars[start..i].iter().collect();
+            out.push_str(vars.get(&name).unwrap_or(""));
             Ok(i)
         }
         _ => {

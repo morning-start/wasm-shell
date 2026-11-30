@@ -1,17 +1,19 @@
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
-use shell_core::{Access, Mount, Registry, Sandbox, Vars};
+use shell_core::{Access, Mount, Registry, Sandbox, Session, Vars};
 
 enum Mode {
     /// Legacy: run one component directly.
     Component { path: String, args: Vec<String> },
     /// Parse a line and dispatch it through the module registry.
     Command(String),
-    /// Run a script file.
-    Script(PathBuf),
+    /// Run a script file with positional arguments.
+    Script { path: PathBuf, args: Vec<String> },
+    /// Interactive REPL.
+    Repl,
     /// List registered commands.
     List,
 }
@@ -48,7 +50,10 @@ fn parse_args() -> Result<Cli> {
         // A component path switches to legacy single-module mode; everything
         // after it belongs to the module's argv.
         if mode.is_none() && arg.ends_with(".sh") {
-            mode = Some(Mode::Script(PathBuf::from(arg)));
+            mode = Some(Mode::Script {
+                path: PathBuf::from(arg),
+                args: argv.by_ref().collect(),
+            });
             continue;
         }
 
@@ -88,6 +93,7 @@ fn parse_args() -> Result<Cli> {
                 }
             }
             "-l" | "--list" => mode = Some(Mode::List),
+            "-i" | "--interactive" => mode = Some(Mode::Repl),
             "-h" | "--help" => {
                 print_usage();
                 std::process::exit(0);
@@ -128,20 +134,58 @@ fn run(cli: Cli) -> Result<u8> {
             write_output(&output)?;
             Ok(clamp_exit(output.exit_code))
         }
-        Mode::Script(path) => {
+        Mode::Script { path, args } => {
             let source = std::fs::read_to_string(&path)
                 .with_context(|| format!("reading {}", path.display()))?;
+            let mut script_vars = vars.clone();
+            script_vars.set("0", path.display().to_string());
+            for (index, arg) in args.iter().enumerate() {
+                script_vars.set((index + 1).to_string(), arg.clone());
+            }
             let registry = Registry::discover(engine, &cli.modules, sandbox)?;
-            match registry.run_line_with(&source, &[], &vars) {
+            let mut session = Session::new(&script_vars);
+            match registry.run_line_in_session(&source, &[], &mut session) {
                 Ok(output) => {
                     write_output(&output)?;
                     Ok(clamp_exit(output.exit_code))
                 }
+                Err(shell_core::ShellError::Exit(code)) => Ok(clamp_exit(code)),
                 Err(err) => {
                     eprintln!("wasm-shell: {err}");
                     Ok(clamp_exit(err.exit_code() as u32))
                 }
             }
+        }
+        Mode::Repl => {
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
+            let mut session = Session::new(&vars);
+            let stdin = std::io::stdin();
+            let mut lines = stdin.lock().lines();
+            loop {
+                print!("wasm-shell> ");
+                std::io::stdout().flush()?;
+                let Some(line) = lines.next() else {
+                    break;
+                };
+                let line = line?;
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                if line == "exit" || line == "quit" {
+                    break;
+                }
+                match registry.run_line_in_session(line, &[], &mut session) {
+                    Ok(output) => {
+                        write_output(&output)?;
+                        if let Some(code) = session.exit_requested {
+                            return Ok(clamp_exit(code));
+                        }
+                    }
+                    Err(err) => eprintln!("wasm-shell: {err}"),
+                }
+            }
+            Ok(0)
         }
         Mode::List => {
             let registry = Registry::discover(engine, &cli.modules, sandbox)?;
@@ -200,6 +244,7 @@ OPTIONS:\n\
   --env <NAME>[=VALUE]\n\
                      expose one variable to $NAME expansion (repeatable)\n\
   -l, --list         list registered commands\n\
+  -i, --interactive  start the REPL\n\
   -h, --help         show this help"
     );
 }
