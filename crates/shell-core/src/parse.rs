@@ -50,10 +50,31 @@ pub enum ListOp {
     Or,
 }
 
-/// One pipeline plus the operator that connects it to the next one.
+/// A command: either a simple pipeline or a compound statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Simple(Pipeline),
+    If {
+        condition: Vec<ListItem>,
+        then_body: Vec<ListItem>,
+        else_body: Vec<ListItem>,
+    },
+    While {
+        condition: Vec<ListItem>,
+        body: Vec<ListItem>,
+        until: bool,
+    },
+    For {
+        var: String,
+        words: Vec<String>,
+        body: Vec<ListItem>,
+    },
+}
+
+/// One command plus the operator that connects it to the next one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListItem {
-    pub pipeline: Pipeline,
+    pub command: Command,
     pub op: ListOp,
 }
 
@@ -101,7 +122,7 @@ fn collect_items(node: &Node, out: &mut Vec<ListItem>) -> Result<(), ParseError>
         }
         _ => {
             out.push(ListItem {
-                pipeline: pipeline(node)?,
+                command: command_node(node)?,
                 op: ListOp::Sequence,
             });
             Ok(())
@@ -131,10 +152,107 @@ fn collect_item(
         }
     };
     out.push(ListItem {
-        pipeline: pipeline(node)?,
+        command: command_node(node)?,
         op,
     });
     Ok(())
+}
+
+fn parse_body(node: &Node) -> Result<Vec<ListItem>, ParseError> {
+    match &node.kind {
+        NodeKind::List { items } => {
+            let mut out = Vec::new();
+            for item in items {
+                collect_item(&item.command, item.operator, &mut out)?;
+            }
+            Ok(out)
+        }
+        _ => Ok(vec![ListItem {
+            command: command_node(node)?,
+            op: ListOp::Sequence,
+        }]),
+    }
+}
+
+fn command_node(node: &Node) -> Result<Command, ParseError> {
+    match &node.kind {
+        NodeKind::Command { .. } | NodeKind::Pipeline { .. } => {
+            Ok(Command::Simple(pipeline(node)?))
+        }
+        NodeKind::If {
+            condition,
+            then_body,
+            else_body,
+            redirects,
+        } => {
+            reject_compound_redirects(redirects)?;
+            Ok(Command::If {
+                condition: parse_body(condition)?,
+                then_body: parse_body(then_body)?,
+                else_body: match else_body {
+                    Some(body) => parse_body(body)?,
+                    None => Vec::new(),
+                },
+            })
+        }
+        NodeKind::While {
+            condition,
+            body,
+            redirects,
+        } => {
+            reject_compound_redirects(redirects)?;
+            Ok(Command::While {
+                condition: parse_body(condition)?,
+                body: parse_body(body)?,
+                until: false,
+            })
+        }
+        NodeKind::Until {
+            condition,
+            body,
+            redirects,
+        } => {
+            reject_compound_redirects(redirects)?;
+            Ok(Command::While {
+                condition: parse_body(condition)?,
+                body: parse_body(body)?,
+                until: true,
+            })
+        }
+        NodeKind::For {
+            var,
+            words,
+            body,
+            redirects,
+        } => {
+            reject_compound_redirects(redirects)?;
+            let mut parsed = Vec::new();
+            if let Some(words) = words {
+                for word in words {
+                    parsed.push(word_raw(word)?);
+                }
+            }
+            Ok(Command::For {
+                var: var.clone(),
+                words: parsed,
+                body: parse_body(body)?,
+            })
+        }
+        other => Err(ParseError::Unsupported(format!(
+            "this construct ({})",
+            node_kind_name(other)
+        ))),
+    }
+}
+
+fn reject_compound_redirects(redirects: &[Node]) -> Result<(), ParseError> {
+    if redirects.is_empty() {
+        Ok(())
+    } else {
+        Err(ParseError::Unsupported(
+            "redirection on a compound command".into(),
+        ))
+    }
 }
 
 fn pipeline(node: &Node) -> Result<Pipeline, ParseError> {
@@ -389,7 +507,10 @@ mod tests {
     use super::*;
 
     fn pipeline(line: &str) -> Pipeline {
-        parse_line(line).expect("parses").remove(0).pipeline
+        match parse_line(line).expect("parses").remove(0).command {
+            Command::Simple(pipeline) => pipeline,
+            other => panic!("expected a simple command, got {other:?}"),
+        }
     }
 
     fn argv(line: &str) -> Vec<String> {
@@ -499,6 +620,11 @@ mod tests {
     fn accepts_newline_separated_commands() {
         let pipelines = parse_line("echo a\necho b").expect("parses");
         assert_eq!(pipelines.len(), 2);
-        assert_eq!(pipelines[1].pipeline.commands[0].argv, vec!["echo", "b"]);
+        match &pipelines[1].command {
+            Command::Simple(pipeline) => {
+                assert_eq!(pipeline.commands[0].argv, vec!["echo", "b"])
+            }
+            other => panic!("expected a simple command, got {other:?}"),
+        }
     }
 }

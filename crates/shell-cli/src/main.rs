@@ -10,6 +10,8 @@ enum Mode {
     Component { path: String, args: Vec<String> },
     /// Parse a line and dispatch it through the module registry.
     Command(String),
+    /// Run a script file.
+    Script(PathBuf),
     /// List registered commands.
     List,
 }
@@ -45,6 +47,11 @@ fn parse_args() -> Result<Cli> {
     while let Some(arg) = argv.next() {
         // A component path switches to legacy single-module mode; everything
         // after it belongs to the module's argv.
+        if mode.is_none() && arg.ends_with(".sh") {
+            mode = Some(Mode::Script(PathBuf::from(arg)));
+            continue;
+        }
+
         if mode.is_none() && arg.ends_with(".wasm") {
             mode = Some(Mode::Component {
                 path: arg,
@@ -121,6 +128,21 @@ fn run(cli: Cli) -> Result<u8> {
             write_output(&output)?;
             Ok(clamp_exit(output.exit_code))
         }
+        Mode::Script(path) => {
+            let source = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
+            match registry.run_line_with(&source, &[], &vars) {
+                Ok(output) => {
+                    write_output(&output)?;
+                    Ok(clamp_exit(output.exit_code))
+                }
+                Err(err) => {
+                    eprintln!("wasm-shell: {err}");
+                    Ok(clamp_exit(err.exit_code() as u32))
+                }
+            }
+        }
         Mode::List => {
             let registry = Registry::discover(engine, &cli.modules, sandbox)?;
             for command in registry.commands() {
@@ -165,6 +187,7 @@ fn print_usage() {
 USAGE:\n\
   shell-cli -c \"<line>\" [-m <modules-dir>] [--root <dir>]\n\
   shell-cli -l [-m <modules-dir>] [--root <dir>]\n\
+  shell-cli <script.sh>\n\
   shell-cli <module.component.wasm> [args...]\n\
 \n\
 OPTIONS:\n\

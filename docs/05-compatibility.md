@@ -36,10 +36,10 @@
 | 环境变量 | 部分支持 | 默认不暴露；`--env NAME[=VALUE]` 显式放行，仅用于 shell 侧展开 |
 | 多挂载 | 已支持 | `--allow-dir host=/guest[:rw|:ro]`；默认 `/guest` 只读；禁止重叠/重复 guest |
 | 写权限 | 已支持（显式） | `--write` 或 `:rw`；默认只读；重定向写文件先 canonicalize 再校验前缀 |
-| `if`/`for`/`while`/`case` | 计划 | AST 解释执行 |
+| `if`/`for`/`while`/`until` | 部分支持 | `if/elif/else`、`for ... in`、`while/until`；`case`、`break`/`continue` 未做；复合命令重定向暂拒绝 |
 | 函数定义与调用 | 计划 | 会话内保存 |
 | `&&`/`\|\|`/`;` | 已支持（子集） | 按上一条退出码决定是否执行；命令找不到时继续列表（127）；后台 `&` 仍拒绝 |
-| 内置命令 | 进行中 | `cat`、`echo`、`ls`、`grep` |
+| 内置命令 | 部分支持 | 模块 `cat`/`echo`/`ls`/`grep`；宿主内置 `test`/`[`、`true`/`false` |
 | `ls` 选项 | 部分支持 | `-a`/`-A`/`-1`；无 `-l`/`-F`/`-t`/`-R`；始终一行一个，不随 TTY 分列 |
 | `grep` 选项 | 部分支持 | `-i`/`-v`/`-n`/`-c`/`-l`/`-q`/`-h`/`-F`/`-E`/`-e`；无 `-r`/`-A`/`-B`/`-o` |
 | 正则方言 | 部分支持 | 使用 MoonBit `regexp`（Perl 风格），**不是 POSIX BRE/ERE**；`-E` 与默认同一引擎，`-F` 为字面串 |

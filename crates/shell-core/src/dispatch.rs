@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use wasmtime::Engine;
 
 use crate::expand::{expand_word, has_unquoted_glob, Vars};
-use crate::parse::{self, ListOp, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand};
+use crate::parse::{
+    self, Command, ListItem, ListOp, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand,
+};
 use crate::{CommandOutput, Module, Sandbox};
 
 /// Errors that map to shell exit codes (see docs/05-compatibility.md).
@@ -115,6 +117,113 @@ fn expand_command(
         argv,
         redirects,
     })
+}
+
+fn builtin(
+    name: &str,
+    argv: &[String],
+    sandbox: &Sandbox,
+) -> Option<Result<CommandOutput, ShellError>> {
+    match name {
+        "true" => Some(Ok(exit_output(0))),
+        "false" => Some(Ok(exit_output(1))),
+        "test" | "[" => Some(Ok(test_builtin(argv, sandbox))),
+        _ => None,
+    }
+}
+
+fn exit_output(code: u32) -> CommandOutput {
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: code,
+    }
+}
+
+fn test_builtin(argv: &[String], sandbox: &Sandbox) -> CommandOutput {
+    let mut args: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
+    if argv[0] == "[" {
+        match args.pop() {
+            Some("]") => {}
+            _ => return test_error("missing ']'"),
+        }
+    }
+
+    let mut negate = false;
+    if args.first() == Some(&"!") {
+        negate = true;
+        args.remove(0);
+    }
+
+    let value = match args.len() {
+        0 => false,
+        1 => !args[0].is_empty(),
+        2 => match args[0] {
+            "-e" => sandbox.resolve_host(args[1], false).is_ok(),
+            "-f" | "-d" => sandbox
+                .resolve_host(args[1], false)
+                .ok()
+                .and_then(|path| std::fs::metadata(path).ok())
+                .is_some_and(|meta| {
+                    if args[0] == "-f" {
+                        meta.is_file()
+                    } else {
+                        meta.is_dir()
+                    }
+                }),
+            "-z" => args[1].is_empty(),
+            "-n" => !args[1].is_empty(),
+            _ => return test_error(&format!("unknown unary operator {}", args[0])),
+        },
+        3 => match args[1] {
+            "=" => args[0] == args[2],
+            "!=" => args[0] != args[2],
+            "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {
+                let left = match args[0].parse::<i64>() {
+                    Ok(value) => value,
+                    Err(_) => return test_error(&format!("integer expected: {}", args[0])),
+                };
+                let right = match args[2].parse::<i64>() {
+                    Ok(value) => value,
+                    Err(_) => return test_error(&format!("integer expected: {}", args[2])),
+                };
+                match args[1] {
+                    "-eq" => left == right,
+                    "-ne" => left != right,
+                    "-lt" => left < right,
+                    "-le" => left <= right,
+                    "-gt" => left > right,
+                    _ => left >= right,
+                }
+            }
+            _ => return test_error(&format!("unknown binary operator {}", args[1])),
+        },
+        _ => return test_error("too many arguments"),
+    };
+
+    exit_output(if value != negate { 0 } else { 1 })
+}
+
+fn test_error(message: &str) -> CommandOutput {
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: format!("test: {message}\n").into_bytes(),
+        exit_code: 2,
+    }
+}
+
+fn empty_output() -> CommandOutput {
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: 0,
+    }
+}
+
+fn merge_output(into: &mut CommandOutput, next: CommandOutput) {
+    into.stdout.extend_from_slice(&next.stdout);
+    into.stderr.extend_from_slice(&next.stderr);
+    into.exit_code = next.exit_code;
 }
 
 /// File targets for one command's redirections, resolved against the sandbox.
@@ -287,7 +396,7 @@ impl Registry {
         let stdin = plan
             .read_stdin(stdin)
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
-        let (mut stdout_file, mut stderr_file) = plan
+        let (stdout_file, stderr_file) = plan
             .open_outputs()
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
 
@@ -295,6 +404,12 @@ impl Registry {
             .argv
             .first()
             .ok_or(ShellError::Parse(ParseError::Empty))?;
+
+        if let Some(result) = builtin(name, &command.argv, &self.sandbox) {
+            let output = result?;
+            return self.finish(plan, output, stdout_file, stderr_file);
+        }
+
         let path = self
             .resolve(name)
             .ok_or_else(|| ShellError::NotFound(name.clone()))?;
@@ -310,6 +425,16 @@ impl Registry {
                 command: name.clone(),
                 source,
             })?;
+        self.finish(plan, output, stdout_file, stderr_file)
+    }
+
+    fn finish(
+        &self,
+        plan: RedirectPlan,
+        output: CommandOutput,
+        mut stdout_file: Option<File>,
+        mut stderr_file: Option<File>,
+    ) -> Result<CommandOutput, ShellError> {
         let mut output = plan
             .apply(output)
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
@@ -395,9 +520,7 @@ impl Registry {
         self.run_line_with(line, stdin, &Vars::default())
     }
 
-    /// Parse and execute a line: newline-separated pipelines, each getting the
-    /// same stdin; output and stderr are concatenated. Variables and `$?`
-    /// persist across the pipelines of one line.
+    /// Parse and execute a line: statements share stdin, variables and `$?`.
     pub fn run_line_with(
         &self,
         line: &str,
@@ -406,6 +529,15 @@ impl Registry {
     ) -> Result<CommandOutput, ShellError> {
         let items = parse::parse_line(line)?;
         let mut session = Session::new(vars);
+        self.exec_items(&items, stdin, &mut session)
+    }
+
+    fn exec_items(
+        &self,
+        items: &[ListItem],
+        stdin: &[u8],
+        session: &mut Session,
+    ) -> Result<CommandOutput, ShellError> {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code = 0;
@@ -413,15 +545,13 @@ impl Registry {
 
         for item in items {
             if should_run {
-                match self.exec_pipeline(&item.pipeline, stdin, &mut session) {
+                match self.exec_command(&item.command, stdin, session) {
                     Ok(output) => {
                         stdout.extend_from_slice(&output.stdout);
                         stderr.extend_from_slice(&output.stderr);
                         exit_code = output.exit_code;
                         session.last_status = exit_code;
                     }
-                    // "command not found" and module failures are ordinary
-                    // command failures: report them and let the list continue.
                     Err(err @ (ShellError::NotFound(_) | ShellError::Module { .. })) => {
                         let message = format!("wasm-shell: {err}\n");
                         stderr.extend_from_slice(message.as_bytes());
@@ -444,5 +574,90 @@ impl Registry {
             stderr,
             exit_code,
         })
+    }
+
+    fn exec_command(
+        &self,
+        command: &Command,
+        stdin: &[u8],
+        session: &mut Session,
+    ) -> Result<CommandOutput, ShellError> {
+        match command {
+            Command::Simple(pipeline) => self.exec_pipeline(pipeline, stdin, session),
+            Command::If {
+                condition,
+                then_body,
+                else_body,
+            } => {
+                let mut result = empty_output();
+                let cond = self.exec_items(condition, stdin, session)?;
+                let take_then = cond.exit_code == 0;
+                merge_output(&mut result, cond);
+                let branch = if take_then { then_body } else { else_body };
+                if branch.is_empty() {
+                    result.exit_code = 0;
+                } else {
+                    let body = self.exec_items(branch, stdin, session)?;
+                    merge_output(&mut result, body);
+                }
+                Ok(result)
+            }
+            Command::While {
+                condition,
+                body,
+                until,
+            } => {
+                let mut result = empty_output();
+                let mut iterations = 0usize;
+                let mut last_body_status = 0;
+                let mut limited = false;
+                loop {
+                    let cond = self.exec_items(condition, stdin, session)?;
+                    let status = cond.exit_code;
+                    merge_output(&mut result, cond);
+                    let keep_going = if *until { status != 0 } else { status == 0 };
+                    if !keep_going {
+                        break;
+                    }
+                    iterations += 1;
+                    if iterations > 10_000 {
+                        result
+                            .stderr
+                            .extend_from_slice(b"wasm-shell: loop iteration limit reached\n");
+                        result.exit_code = 1;
+                        limited = true;
+                        break;
+                    }
+                    let body = self.exec_items(body, stdin, session)?;
+                    last_body_status = body.exit_code;
+                    merge_output(&mut result, body);
+                }
+                if !limited {
+                    result.exit_code = last_body_status;
+                }
+                Ok(result)
+            }
+            Command::For { var, words, body } => {
+                let mut result = empty_output();
+                for raw in words {
+                    let expanded = expand_word(raw, &session.vars, session.last_status)
+                        .map_err(|err| ShellError::Expansion(err.to_string()))?;
+                    let mut values = vec![expanded.clone()];
+                    if has_unquoted_glob(raw) {
+                        if let Ok(matches) = self.sandbox.glob(&expanded) {
+                            if !matches.is_empty() {
+                                values = matches;
+                            }
+                        }
+                    }
+                    for value in values {
+                        session.vars.set(var.clone(), value);
+                        let out = self.exec_items(body, stdin, session)?;
+                        merge_output(&mut result, out);
+                    }
+                }
+                Ok(result)
+            }
+        }
     }
 }
