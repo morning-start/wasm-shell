@@ -67,11 +67,17 @@ impl From<ParseError> for ShellError {
 }
 
 /// Shell-side variables and the status of the previous command.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopControl {
+    Break,
+    Continue,
+}
+
 pub struct Session {
     pub vars: Vars,
     pub last_status: u32,
     pub exit_requested: Option<u32>,
+    pub loop_control: Option<LoopControl>,
     pub cwd: String,
 }
 
@@ -81,6 +87,7 @@ impl Session {
             vars: vars.clone(),
             last_status: 0,
             exit_requested: None,
+            loop_control: None,
             cwd: "/".to_string(),
         }
     }
@@ -482,6 +489,21 @@ impl Registry {
                 };
             }
 
+            if let Some(name) = expanded.argv.first().map(String::as_str) {
+                if name == "break" || name == "continue" {
+                    session.loop_control = Some(if name == "break" {
+                        LoopControl::Break
+                    } else {
+                        LoopControl::Continue
+                    });
+                    return Ok(CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                        exit_code: 0,
+                    });
+                }
+            }
+
             if expanded.argv.first().map(String::as_str) == Some("exit") {
                 let code = expanded
                     .argv
@@ -563,7 +585,9 @@ impl Registry {
         session: &mut Session,
     ) -> Result<CommandOutput, ShellError> {
         let items = parse::parse_line(line)?;
-        self.exec_items(&items, stdin, session)
+        let output = self.exec_items(&items, stdin, session);
+        session.loop_control = None;
+        output
     }
 
     fn exec_items(
@@ -585,7 +609,7 @@ impl Registry {
                         stderr.extend_from_slice(&output.stderr);
                         exit_code = output.exit_code;
                         session.last_status = exit_code;
-                        if session.exit_requested.is_some() {
+                        if session.exit_requested.is_some() || session.loop_control.is_some() {
                             break;
                         }
                     }
@@ -674,6 +698,10 @@ impl Registry {
                     if session.exit_requested.is_some() {
                         break;
                     }
+                    match session.loop_control.take() {
+                        Some(LoopControl::Break) => break,
+                        Some(LoopControl::Continue) | None => {}
+                    }
                 }
                 if !limited {
                     result.exit_code = last_body_status;
@@ -686,6 +714,7 @@ impl Registry {
                     .with_cwd(&session.cwd)
                     .map_err(|err| ShellError::Redirect(err.to_string()))?;
                 let mut result = empty_output();
+                let mut break_outer = false;
                 for raw in words {
                     let fields = self.expand_fields(raw, session)?;
                     let values = self.glob_fields(raw, fields, &sandbox)?;
@@ -696,8 +725,15 @@ impl Registry {
                         if session.exit_requested.is_some() {
                             break;
                         }
+                        match session.loop_control.take() {
+                            Some(LoopControl::Break) => {
+                                break_outer = true;
+                                break;
+                            }
+                            Some(LoopControl::Continue) | None => {}
+                        }
                     }
-                    if session.exit_requested.is_some() {
+                    if session.exit_requested.is_some() || break_outer {
                         break;
                     }
                 }

@@ -55,10 +55,11 @@
 - REPL 多行续行（关键字/管道/`&&` 未闭合时继续读入）；
 - 与 bash 的差分测试骨架（bash 不存在时自动 skip）；
 - `$#`、`$@`/`$*`（空格拼接）支持；
-- 逻辑 cwd：`pwd`/`cd`，`Sandbox::with_cwd` 派生每命令视图，模块/glob/重定向/`test` 跟随；ADR 0005。
+- 逻辑 cwd：`pwd`/`cd`，`Sandbox::with_cwd` 派生每命令视图，模块/glob/重定向/`test` 跟随；ADR 0005；
+- `break`/`continue`（单层）接入 `for`/`while`/`until`。
 - `--root <dir>` 可配置只读根；
 - `shell-cli -c` 与 `-l` 两个入口；
-- 83 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd）。
+- 85 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd + 2 loop）。
 
 | 工作项 | 状态 | 验收 |
 | --- | --- | --- |
