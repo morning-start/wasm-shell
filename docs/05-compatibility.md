@@ -40,7 +40,8 @@
 | 环境变量 | 部分支持 | 默认不暴露；`--env NAME[=VALUE]` 显式放行，仅用于 shell 侧展开 |
 | 多挂载 | 已支持 | `--allow-dir host=/guest[:rw|:ro]`；默认 `/guest` 只读；禁止重叠/重复 guest |
 | 写权限 | 已支持（显式） | `--write` 或 `:rw`；默认只读；重定向写文件先 canonicalize 再校验前缀 |
-| `if`/`for`/`while`/`until` | 部分支持 | `if/elif/else`、`for ... in`、`while/until`、`break`/`continue`（单层）；`case` 未做；复合命令重定向暂拒绝 |
+| `if`/`for`/`while`/`until` | 部分支持 | `if/elif/else`、`for ... in`、`while/until`、`break`/`continue`（单层）；复合命令重定向暂拒绝 |
+| `case ... in ... esac` | 部分支持 | `;;` 分支与 `*`/`?`/`[...]` 模式；`;&`/`;;&` 未做 |
 | 函数定义与调用 | 计划 | 会话内保存 |
 | `&&`/`\|\|`/`;` | 已支持（子集） | 按上一条退出码决定是否执行；命令找不到时继续列表（127）；后台 `&` 仍拒绝 |
 | 内置命令 | 部分支持 | 模块 `cat`/`echo`/`ls`/`grep`；宿主内置 `test`/`[`、`true`/`false` |

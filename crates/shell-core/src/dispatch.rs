@@ -739,6 +739,26 @@ impl Registry {
                 }
                 Ok(result)
             }
+            Command::Case { word, arms } => {
+                let subject = self.expand(word, session)?;
+                let mut result = empty_output();
+                for arm in arms {
+                    let mut matched = false;
+                    for pattern in &arm.patterns {
+                        let pattern = self.expand(pattern, session)?;
+                        if crate::match_component(&pattern, &subject) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if matched {
+                        let out = self.exec_items(&arm.body, stdin, session)?;
+                        merge_output(&mut result, out);
+                        break;
+                    }
+                }
+                Ok(result)
+            }
         }
     }
 }

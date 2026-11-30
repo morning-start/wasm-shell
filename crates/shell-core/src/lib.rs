@@ -380,7 +380,7 @@ fn has_glob_meta(text: &str) -> bool {
     text.chars().any(|c| c == '*' || c == '?' || c == '[')
 }
 
-fn match_component(pattern: &str, name: &str) -> bool {
+pub(crate) fn match_component(pattern: &str, name: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let name: Vec<char> = name.chars().collect();
     match_here(&pattern, &name)

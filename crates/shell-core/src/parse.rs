@@ -69,6 +69,16 @@ pub enum Command {
         words: Vec<String>,
         body: Vec<ListItem>,
     },
+    Case {
+        word: String,
+        arms: Vec<CaseArm>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseArm {
+    pub patterns: Vec<String>,
+    pub body: Vec<ListItem>,
 }
 
 /// One command plus the operator that connects it to the next one.
@@ -217,6 +227,37 @@ fn command_node(node: &Node) -> Result<Command, ParseError> {
                 condition: parse_body(condition)?,
                 body: parse_body(body)?,
                 until: true,
+            })
+        }
+        NodeKind::Case {
+            word,
+            patterns,
+            redirects,
+        } => {
+            reject_compound_redirects(redirects)?;
+            let mut arms = Vec::with_capacity(patterns.len());
+            for arm in patterns {
+                if !arm.terminator.is_empty() && arm.terminator != ";;" {
+                    return Err(ParseError::Unsupported(format!(
+                        "case terminator '{}'",
+                        arm.terminator
+                    )));
+                }
+                let mut parsed = Vec::with_capacity(arm.patterns.len());
+                for pattern in &arm.patterns {
+                    parsed.push(word_raw(pattern)?);
+                }
+                arms.push(CaseArm {
+                    patterns: parsed,
+                    body: match &arm.body {
+                        Some(body) => parse_body(body)?,
+                        None => Vec::new(),
+                    },
+                });
+            }
+            Ok(Command::Case {
+                word: word_raw(word)?,
+                arms,
             })
         }
         NodeKind::For {
