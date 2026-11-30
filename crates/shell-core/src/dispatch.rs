@@ -78,6 +78,7 @@ pub struct Session {
     pub last_status: u32,
     pub exit_requested: Option<u32>,
     pub loop_control: Option<LoopControl>,
+    pub errexit: bool,
     pub cwd: String,
 }
 
@@ -88,6 +89,7 @@ impl Session {
             last_status: 0,
             exit_requested: None,
             loop_control: None,
+            errexit: false,
             cwd: "/".to_string(),
         }
     }
@@ -460,6 +462,27 @@ impl Registry {
         for (index, command) in pipeline.commands.iter().enumerate() {
             let expanded = self.expand_command(command, session, &sandbox)?;
 
+            if expanded.argv.first().map(String::as_str) == Some("set") {
+                for arg in expanded.argv.iter().skip(1) {
+                    match arg.as_str() {
+                        "-e" => session.errexit = true,
+                        "+e" => session.errexit = false,
+                        other => {
+                            return Ok(CommandOutput {
+                                stdout: Vec::new(),
+                                stderr: format!("set: unsupported option {other}\n").into_bytes(),
+                                exit_code: 2,
+                            })
+                        }
+                    }
+                }
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    exit_code: 0,
+                });
+            }
+
             if expanded.argv.first().map(String::as_str) == Some("pwd") {
                 return Ok(CommandOutput {
                     stdout: format!("{}\n", session.cwd).into_bytes(),
@@ -596,12 +619,22 @@ impl Registry {
         stdin: &[u8],
         session: &mut Session,
     ) -> Result<CommandOutput, ShellError> {
+        self.exec_items_cond(items, stdin, session, false)
+    }
+
+    fn exec_items_cond(
+        &self,
+        items: &[ListItem],
+        stdin: &[u8],
+        session: &mut Session,
+        conditional: bool,
+    ) -> Result<CommandOutput, ShellError> {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code = 0;
         let mut should_run = true;
 
-        for item in items {
+        for (index, item) in items.iter().enumerate() {
             if should_run {
                 match self.exec_command(&item.command, stdin, session) {
                     Ok(output) => {
@@ -610,6 +643,14 @@ impl Registry {
                         exit_code = output.exit_code;
                         session.last_status = exit_code;
                         if session.exit_requested.is_some() || session.loop_control.is_some() {
+                            break;
+                        }
+                        if session.errexit
+                            && !conditional
+                            && exit_code != 0
+                            && item.op == ListOp::Sequence
+                            && index + 1 < items.len()
+                        {
                             break;
                         }
                     }
@@ -651,7 +692,7 @@ impl Registry {
                 else_body,
             } => {
                 let mut result = empty_output();
-                let cond = self.exec_items(condition, stdin, session)?;
+                let cond = self.exec_items_cond(condition, stdin, session, true)?;
                 let take_then = cond.exit_code == 0;
                 merge_output(&mut result, cond);
                 let branch = if take_then { then_body } else { else_body };
@@ -676,7 +717,7 @@ impl Registry {
                 let mut last_body_status = 0;
                 let mut limited = false;
                 loop {
-                    let cond = self.exec_items(condition, stdin, session)?;
+                    let cond = self.exec_items_cond(condition, stdin, session, true)?;
                     let status = cond.exit_code;
                     merge_output(&mut result, cond);
                     let keep_going = if *until { status != 0 } else { status == 0 };
