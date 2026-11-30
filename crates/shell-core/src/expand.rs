@@ -80,6 +80,48 @@ pub fn has_unquoted_glob(raw: &str) -> bool {
     false
 }
 
+/// True when the raw word contains a quote (so this subset skips field
+/// splitting for the whole word).
+pub fn word_has_quote(raw: &str) -> bool {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            '\'' | '"' => return true,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// True when a single expanded field still contains glob metacharacters.
+pub fn field_has_glob(field: &str) -> bool {
+    field.chars().any(|c| c == '*' || c == '?' || c == '[')
+}
+
+/// Expand one raw word into argv/for-list fields.
+///
+/// Subset rule: if the raw word contains any quote, it is kept as one field;
+/// otherwise the expanded text is split on ASCII whitespace. This covers the
+/// common "`$VAR` unquoted vs quoted" cases but does not implement full
+/// per-segment IFS splitting.
+pub fn expand_fields(
+    raw: &str,
+    vars: &Vars,
+    last_status: u32,
+    subst: &mut dyn FnMut(&str) -> Result<String, ExpandError>,
+) -> Result<Vec<String>, ExpandError> {
+    if word_has_quote(raw) {
+        return Ok(vec![expand_word_with(raw, vars, last_status, subst)?]);
+    }
+    let expanded = expand_word_with(raw, vars, last_status, subst)?;
+    Ok(expanded
+        .split_ascii_whitespace()
+        .map(str::to_string)
+        .collect())
+}
+
 /// Expand one raw word. Command substitution is rejected because no
 /// executor is available.
 pub fn expand_word(raw: &str, vars: &Vars, last_status: u32) -> Result<String, ExpandError> {

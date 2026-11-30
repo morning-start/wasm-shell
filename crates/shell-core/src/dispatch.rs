@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 
 use wasmtime::Engine;
 
-use crate::expand::{expand_word_with, has_unquoted_glob, ExpandError, Vars};
+use crate::expand::{
+    expand_fields, expand_word_with, field_has_glob, has_unquoted_glob, word_has_quote,
+    ExpandError, Vars,
+};
 use crate::parse::{
     self, Command, ListItem, ListOp, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand,
 };
@@ -251,15 +254,8 @@ impl Registry {
 
         let mut argv = Vec::with_capacity(command.argv.len());
         for word in &command.argv {
-            let expanded = self.expand(word, session)?;
-            if has_unquoted_glob(word) {
-                match self.sandbox.glob(&expanded) {
-                    Ok(matches) if !matches.is_empty() => argv.extend(matches),
-                    _ => argv.push(expanded),
-                }
-            } else {
-                argv.push(expanded);
-            }
+            let fields = self.expand_fields(word, session)?;
+            argv.extend(self.glob_fields(word, fields)?);
         }
 
         let mut redirects = Vec::with_capacity(command.redirects.len());
@@ -278,14 +274,15 @@ impl Registry {
         })
     }
 
-    fn expand(&self, raw: &str, session: &Session) -> Result<String, ShellError> {
+    fn substitution<'a>(
+        &'a self,
+        vars: &'a Vars,
+    ) -> impl FnMut(&str) -> Result<String, ExpandError> + 'a {
         thread_local! {
             static DEPTH: Cell<u32> = const { Cell::new(0) };
         }
 
-        let vars = session.vars.clone();
-        let last_status = session.last_status;
-        let mut subst = |inner: &str| -> Result<String, ExpandError> {
+        move |inner: &str| {
             let depth = DEPTH.with(|cell| {
                 let next = cell.get() + 1;
                 cell.set(next);
@@ -295,7 +292,7 @@ impl Registry {
                 DEPTH.with(|cell| cell.set(cell.get() - 1));
                 return Err(ExpandError("command substitution nesting too deep".into()));
             }
-            let result = self.run_line_with(inner, &[], &vars);
+            let result = self.run_line_with(inner, &[], vars);
             DEPTH.with(|cell| cell.set(cell.get() - 1));
             let output = result.map_err(|err| ExpandError(err.to_string()))?;
             let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -303,10 +300,37 @@ impl Registry {
                 text.pop();
             }
             Ok(text)
-        };
+        }
+    }
 
-        expand_word_with(raw, &vars, last_status, &mut subst)
+    fn expand(&self, raw: &str, session: &Session) -> Result<String, ShellError> {
+        let mut subst = self.substitution(&session.vars);
+        expand_word_with(raw, &session.vars, session.last_status, &mut subst)
             .map_err(|err| ShellError::Expansion(err.to_string()))
+    }
+
+    fn expand_fields(&self, raw: &str, session: &Session) -> Result<Vec<String>, ShellError> {
+        let mut subst = self.substitution(&session.vars);
+        expand_fields(raw, &session.vars, session.last_status, &mut subst)
+            .map_err(|err| ShellError::Expansion(err.to_string()))
+    }
+
+    fn glob_fields(&self, raw: &str, fields: Vec<String>) -> Result<Vec<String>, ShellError> {
+        if word_has_quote(raw) {
+            return Ok(fields);
+        }
+        let mut out = Vec::new();
+        for field in fields {
+            if has_unquoted_glob(raw) || field_has_glob(&field) {
+                match self.sandbox.glob(&field) {
+                    Ok(matches) if !matches.is_empty() => out.extend(matches),
+                    _ => out.push(field),
+                }
+            } else {
+                out.push(field);
+            }
+        }
+        Ok(out)
     }
 
     /// Execute one simple command, applying its redirections.
@@ -560,15 +584,8 @@ impl Registry {
             Command::For { var, words, body } => {
                 let mut result = empty_output();
                 for raw in words {
-                    let expanded = self.expand(raw, session)?;
-                    let mut values = vec![expanded.clone()];
-                    if has_unquoted_glob(raw) {
-                        if let Ok(matches) = self.sandbox.glob(&expanded) {
-                            if !matches.is_empty() {
-                                values = matches;
-                            }
-                        }
-                    }
+                    let fields = self.expand_fields(raw, session)?;
+                    let values = self.glob_fields(raw, fields)?;
                     for value in values {
                         session.vars.set(var.clone(), value);
                         let out = self.exec_items(body, stdin, session)?;
