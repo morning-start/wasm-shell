@@ -75,6 +75,32 @@ fn temporary_assignment_does_not_change_the_same_command() {
 }
 
 #[test]
+fn lists_gate_on_status() {
+    let Some(registry) = registry() else { return };
+
+    let output = registry.run_line("echo a; echo b", &[]).expect("run");
+    assert_eq!(output.stdout, b"a\nb\n".to_vec());
+
+    let output = registry
+        .run_line("grep x no-such || echo fallback", &[])
+        .expect("run");
+    assert_eq!(output.stdout, b"fallback\n".to_vec());
+    assert_eq!(output.exit_code, 0);
+
+    let output = registry
+        .run_line("grep x no-such && echo no", &[])
+        .expect("run");
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.exit_code, 2);
+
+    let output = registry
+        .run_line("echo a; grep x no-such; echo b", &[])
+        .expect("run");
+    assert_eq!(output.stdout, b"a\nb\n".to_vec());
+    assert_eq!(output.exit_code, 0);
+}
+
+#[test]
 fn unknown_command_is_127() {
     let Some(registry) = registry() else { return };
 
@@ -94,7 +120,7 @@ fn unknown_command_is_127() {
 fn unsupported_syntax_is_exit_2() {
     let Some(registry) = registry() else { return };
 
-    let err = registry.run_line("echo a; echo b", &[]).unwrap_err();
+    let err = registry.run_line("echo a & echo b", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 
     let err = registry.run_line("echo $(date)", &[]).unwrap_err();

@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use rable::{Node, NodeKind, PipeSep};
+use rable::{ListOperator, Node, NodeKind, PipeSep};
 
 /// One redirection attached to a simple command. `target` is raw; it is
 /// expanded and resolved by the executor.
@@ -42,6 +42,21 @@ pub struct Pipeline {
     pub commands: Vec<SimpleCommand>,
 }
 
+/// How the next list item is gated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListOp {
+    Sequence,
+    And,
+    Or,
+}
+
+/// One pipeline plus the operator that connects it to the next one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListItem {
+    pub pipeline: Pipeline,
+    pub op: ListOp,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
     Syntax(String),
@@ -63,17 +78,63 @@ impl std::error::Error for ParseError {}
 
 /// Parse a command line into pipelines.
 ///
-/// Newline-separated commands are accepted; `;`, `&&`, `||`, `|&`,
-/// and compound commands are rejected for now.
-pub fn parse_line(line: &str) -> Result<Vec<Pipeline>, ParseError> {
+/// Supports newline/`;`/`&&`/`||` lists; `&`, `|&` and compound commands
+/// are rejected for now.
+pub fn parse_line(line: &str) -> Result<Vec<ListItem>, ParseError> {
     let nodes = rable::parse(line, false)
         .map_err(|err| ParseError::Syntax(format!("line {}: {}", err.line(), err.message())))?;
 
-    let mut pipelines = Vec::with_capacity(nodes.len());
+    let mut items = Vec::new();
     for node in &nodes {
-        pipelines.push(pipeline(node)?);
+        collect_items(node, &mut items)?;
     }
-    Ok(pipelines)
+    Ok(items)
+}
+
+fn collect_items(node: &Node, out: &mut Vec<ListItem>) -> Result<(), ParseError> {
+    match &node.kind {
+        NodeKind::List { items } => {
+            for item in items {
+                collect_item(&item.command, item.operator, out)?;
+            }
+            Ok(())
+        }
+        _ => {
+            out.push(ListItem {
+                pipeline: pipeline(node)?,
+                op: ListOp::Sequence,
+            });
+            Ok(())
+        }
+    }
+}
+
+fn collect_item(
+    node: &Node,
+    operator: Option<ListOperator>,
+    out: &mut Vec<ListItem>,
+) -> Result<(), ParseError> {
+    if let NodeKind::List { items } = &node.kind {
+        // Rable nests the tail of a long list; flatten it.
+        for item in items {
+            collect_item(&item.command, item.operator, out)?;
+        }
+        return Ok(());
+    }
+
+    let op = match operator {
+        Some(ListOperator::And) => ListOp::And,
+        Some(ListOperator::Or) => ListOp::Or,
+        Some(ListOperator::Semi) | None => ListOp::Sequence,
+        Some(ListOperator::Background) => {
+            return Err(ParseError::Unsupported("background '&'".into()))
+        }
+    };
+    out.push(ListItem {
+        pipeline: pipeline(node)?,
+        op,
+    });
+    Ok(())
 }
 
 fn pipeline(node: &Node) -> Result<Pipeline, ParseError> {
@@ -328,7 +389,7 @@ mod tests {
     use super::*;
 
     fn pipeline(line: &str) -> Pipeline {
-        parse_line(line).expect("parses").remove(0)
+        parse_line(line).expect("parses").remove(0).pipeline
     }
 
     fn argv(line: &str) -> Vec<String> {
@@ -404,9 +465,24 @@ mod tests {
     }
 
     #[test]
-    fn rejects_lists() {
+    fn parses_lists() {
+        let items = parse_line("echo a; echo b").expect("parses");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].op, ListOp::Sequence);
+
+        let items = parse_line("echo a && echo b").expect("parses");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].op, ListOp::And);
+
+        let items = parse_line("echo a || echo b").expect("parses");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].op, ListOp::Or);
+    }
+
+    #[test]
+    fn rejects_background() {
         assert!(matches!(
-            parse_line("echo a; echo b"),
+            parse_line("echo a & echo b"),
             Err(ParseError::Unsupported(_))
         ));
     }
@@ -423,6 +499,6 @@ mod tests {
     fn accepts_newline_separated_commands() {
         let pipelines = parse_line("echo a\necho b").expect("parses");
         assert_eq!(pipelines.len(), 2);
-        assert_eq!(pipelines[1].commands[0].argv, vec!["echo", "b"]);
+        assert_eq!(pipelines[1].pipeline.commands[0].argv, vec!["echo", "b"]);
     }
 }

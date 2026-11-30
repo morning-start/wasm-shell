@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use wasmtime::Engine;
 
 use crate::expand::{expand_word, Vars};
-use crate::parse::{self, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand};
+use crate::parse::{self, ListOp, ParseError, Pipeline, Redirect, RedirectOp, SimpleCommand};
 use crate::{CommandOutput, Module, Sandbox};
 
 /// Errors that map to shell exit codes (see docs/05-compatibility.md).
@@ -393,18 +393,27 @@ impl Registry {
         stdin: &[u8],
         vars: &Vars,
     ) -> Result<CommandOutput, ShellError> {
-        let pipelines = parse::parse_line(line)?;
+        let items = parse::parse_line(line)?;
         let mut session = Session::new(vars);
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code = 0;
+        let mut should_run = true;
 
-        for pipeline in pipelines {
-            let output = self.exec_pipeline(&pipeline, stdin, &mut session)?;
-            stdout.extend_from_slice(&output.stdout);
-            stderr.extend_from_slice(&output.stderr);
-            exit_code = output.exit_code;
-            session.last_status = output.exit_code;
+        for item in items {
+            if should_run {
+                let output = self.exec_pipeline(&item.pipeline, stdin, &mut session)?;
+                stdout.extend_from_slice(&output.stdout);
+                stderr.extend_from_slice(&output.stderr);
+                exit_code = output.exit_code;
+                session.last_status = exit_code;
+            }
+
+            should_run = match item.op {
+                ListOp::Sequence => true,
+                ListOp::And => session.last_status == 0,
+                ListOp::Or => session.last_status != 0,
+            };
         }
 
         Ok(CommandOutput {
