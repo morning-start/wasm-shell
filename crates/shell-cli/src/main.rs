@@ -161,21 +161,36 @@ fn run(cli: Cli) -> Result<u8> {
             let mut session = Session::new(&vars);
             let stdin = std::io::stdin();
             let mut lines = stdin.lock().lines();
+            let mut buffer = String::new();
+
             loop {
-                print!("wasm-shell> ");
+                print!(
+                    "{}",
+                    if buffer.is_empty() {
+                        "wasm-shell> "
+                    } else {
+                        "> "
+                    }
+                );
                 std::io::stdout().flush()?;
                 let Some(line) = lines.next() else {
                     break;
                 };
                 let line = line?;
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                if line == "exit" || line == "quit" {
+                if buffer.is_empty() && (line.trim() == "exit" || line.trim() == "quit") {
                     break;
                 }
-                match registry.run_line_in_session(line, &[], &mut session) {
+                if line.trim().is_empty() && buffer.is_empty() {
+                    continue;
+                }
+                buffer.push_str(&line);
+                buffer.push('\n');
+                if shell_incomplete(&buffer) {
+                    continue;
+                }
+
+                let source = std::mem::take(&mut buffer);
+                match registry.run_line_in_session(&source, &[], &mut session) {
                     Ok(output) => {
                         write_output(&output)?;
                         if let Some(code) = session.exit_requested {
@@ -282,4 +297,37 @@ fn parse_allow_dir(spec: &str) -> Result<Mount> {
         guest,
         access,
     })
+}
+
+fn shell_incomplete(source: &str) -> bool {
+    let mut depth: i32 = 0;
+    for raw in source.split_whitespace() {
+        let token = raw.trim_matches(|c: char| "();".contains(c));
+        match token {
+            "if" | "for" | "while" | "until" | "case" => depth += 1,
+            "fi" | "done" | "esac" => depth -= 1,
+            _ => {}
+        }
+    }
+    let trimmed = source.trim_end();
+    depth > 0
+        || trimmed.ends_with('\\')
+        || trimmed.ends_with('|')
+        || trimmed.ends_with("&&")
+        || trimmed.ends_with("||")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_incomplete;
+
+    #[test]
+    fn detects_incomplete_blocks() {
+        assert!(shell_incomplete("if true; then\n"));
+        assert!(shell_incomplete("for x in a; do\n"));
+        assert!(shell_incomplete("echo a |\n"));
+        assert!(shell_incomplete("echo a &&\n"));
+        assert!(!shell_incomplete("if true; then\n echo x\nfi\n"));
+        assert!(!shell_incomplete("echo hi\n"));
+    }
 }
