@@ -111,10 +111,15 @@ enum StreamTarget {
     File(PathBuf, bool),
 }
 
+enum StdinSource {
+    File(PathBuf),
+    Bytes(Vec<u8>),
+}
+
 /// Resolved redirections for one command. Fd targets are tracked in order, so
 /// `2>&1 > f` and `> f 2>&1` differ like they do in bash.
 struct RedirectPlan {
-    stdin: Option<PathBuf>,
+    stdin: Option<StdinSource>,
     stdout: StreamTarget,
     stderr: StreamTarget,
 }
@@ -135,8 +140,13 @@ impl RedirectPlan {
 
         for redirect in redirects {
             match redirect.op {
+                RedirectOp::HereDoc(_) => {
+                    plan.stdin = Some(StdinSource::Bytes(redirect.target.clone().into_bytes()));
+                }
                 RedirectOp::Read => {
-                    plan.stdin = Some(sandbox.resolve_host(&redirect.target, false)?);
+                    plan.stdin = Some(StdinSource::File(
+                        sandbox.resolve_host(&redirect.target, false)?,
+                    ));
                 }
                 RedirectOp::Write | RedirectOp::Append => {
                     let append = redirect.op == RedirectOp::Append;
@@ -160,9 +170,10 @@ impl RedirectPlan {
 
     fn read_stdin(&self, stdin: &[u8]) -> anyhow::Result<Vec<u8>> {
         match &self.stdin {
-            Some(path) => {
+            Some(StdinSource::File(path)) => {
                 std::fs::read(path).map_err(|err| anyhow::anyhow!("{}: {err}", path.display()))
             }
+            Some(StdinSource::Bytes(bytes)) => Ok(bytes.clone()),
             None => Ok(stdin.to_vec()),
         }
     }
@@ -281,10 +292,14 @@ impl Registry {
 
         let mut redirects = Vec::with_capacity(command.redirects.len());
         for redirect in &command.redirects {
+            let target = match redirect.op {
+                RedirectOp::HereDoc(expand) if !expand => redirect.target.clone(),
+                _ => self.expand(&redirect.target, session)?,
+            };
             redirects.push(Redirect {
                 fd: redirect.fd,
                 op: redirect.op,
-                target: self.expand(&redirect.target, session)?,
+                target,
             });
         }
 

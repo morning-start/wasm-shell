@@ -24,6 +24,8 @@ pub enum RedirectOp {
     Append,
     /// `2>&1`: send fd `fd` to the fd named by `target`.
     Dup,
+    /// Here-document; bool = expand `$VAR`/`$(...)` in the body.
+    HereDoc(bool),
 }
 
 /// A command that can be dispatched to a module.
@@ -435,6 +437,46 @@ fn parse_redirects(nodes: &[Node]) -> Result<Vec<Redirect>, ParseError> {
     let mut out = Vec::with_capacity(nodes.len());
 
     for node in nodes {
+        if let NodeKind::HereDoc {
+            delimiter,
+            content,
+            strip_tabs,
+            quoted,
+            fd,
+            complete,
+        } = &node.kind
+        {
+            if !complete {
+                return Err(ParseError::Syntax("unterminated here-document".into()));
+            }
+            if *fd > 0 {
+                return Err(ParseError::Unsupported(
+                    "here-document on non-zero fd".into(),
+                ));
+            }
+            let mut body = content.clone();
+            // Rable leaves the terminator in `content` when the source does
+            // not end with a newline.
+            if let Some((before, last)) = body.rsplit_once('\n') {
+                if last == delimiter {
+                    body = format!("{before}\n");
+                }
+            }
+            let body = if *strip_tabs {
+                body.split_inclusive('\n')
+                    .map(|line| line.trim_start_matches('\t'))
+                    .collect()
+            } else {
+                body
+            };
+            out.push(Redirect {
+                fd: 0,
+                op: RedirectOp::HereDoc(!quoted),
+                target: body,
+            });
+            continue;
+        }
+
         let NodeKind::Redirect {
             op,
             target,
