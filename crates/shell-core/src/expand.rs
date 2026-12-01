@@ -431,11 +431,7 @@ fn expand_dollar(
                         if let Some((pattern, replacement)) = rest.split_once('/') {
                             if !pattern.is_empty() {
                                 let value = lookup(vars, name)?;
-                                let replaced = if all {
-                                    value.replace(pattern, replacement)
-                                } else {
-                                    value.replacen(pattern, replacement, 1)
-                                };
+                                let replaced = replace_pattern(value, pattern, replacement, all);
                                 out.push_str(&replaced);
                                 return Ok(i);
                             }
@@ -741,6 +737,44 @@ fn glob_match(pattern: &str, text: &str) -> bool {
         }
     }
     go(&pattern, &text)
+}
+
+fn replace_pattern(value: &str, pattern: &str, replacement: &str, all: bool) -> String {
+    if !pattern.contains(['*', '?', '[']) {
+        return if all {
+            value.replace(pattern, replacement)
+        } else {
+            value.replacen(pattern, replacement, 1)
+        };
+    }
+    let chars: Vec<char> = value.chars().collect();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let mut matched = None;
+        for end in (index + 1..=chars.len()).rev() {
+            let slice: String = chars[index..end].iter().collect();
+            if glob_match(pattern, &slice) {
+                matched = Some(end);
+                break;
+            }
+        }
+        match matched {
+            Some(end) => {
+                out.push_str(replacement);
+                index = end;
+                if !all {
+                    out.extend(chars[index..].iter());
+                    break;
+                }
+            }
+            None => {
+                out.push(chars[index]);
+                index += 1;
+            }
+        }
+    }
+    out
 }
 
 fn class_match(class: &[char], ch: char) -> bool {

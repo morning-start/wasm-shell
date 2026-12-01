@@ -84,5 +84,10 @@ fn array_literal_and_expansions() {
         .expect("class trim");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "abc:bc123\n");
 
+    let output = registry
+        .run_line("x=abc123; echo \"${x/[a-z]*/X}:${x//[a-z]/_}\"", &[])
+        .expect("glob replace");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "X:___123\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
