@@ -972,14 +972,35 @@ impl Registry {
             }
 
             if expanded.argv.first().map(String::as_str) == Some("cd") {
-                let target = expanded.argv.get(1).map(String::as_str).unwrap_or("/");
-                let next = normalize_cwd(&session.cwd, target);
+                let requested = expanded.argv.get(1).map(String::as_str).unwrap_or("/");
+                let target = if requested == "-" {
+                    match session.vars.get("OLDPWD") {
+                        Some(value) => value.to_string(),
+                        None => {
+                            return Ok(CommandOutput {
+                                stdout: Vec::new(),
+                                stderr: b"cd: OLDPWD not set\n".to_vec(),
+                                exit_code: 1,
+                            })
+                        }
+                    }
+                } else {
+                    requested.to_string()
+                };
+                let next = normalize_cwd(&session.cwd, &target);
                 return match self.sandbox.with_cwd(&next) {
                     Ok(_) => {
-                        session.cwd = next;
+                        let previous = session.cwd.clone();
+                        session.cwd = next.clone();
+                        session.vars.set("OLDPWD", previous);
+                        session.vars.set("PWD", next.clone());
                         session.last_status = 0;
                         Ok(CommandOutput {
-                            stdout: Vec::new(),
+                            stdout: if requested == "-" {
+                                format!("{next}\n").into_bytes()
+                            } else {
+                                Vec::new()
+                            },
                             stderr: Vec::new(),
                             exit_code: 0,
                         })
