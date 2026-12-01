@@ -313,6 +313,23 @@ impl Registry {
         self.job.as_ref().and_then(|job| job.cpu_rate())
     }
 
+    /// Windows only: reconfigure the Job Object limits used for native
+    /// children. Memory values are in bytes; CPU rate is hundredths of a
+    /// percent (5000 = 50%).
+    #[cfg(windows)]
+    pub fn with_job_limits(
+        mut self,
+        process_memory: u64,
+        job_memory: u64,
+        processes: u32,
+        cpu_rate: u32,
+    ) -> Self {
+        if let Some(job) = &self.job {
+            job.set_limits(process_memory, job_memory, processes, cpu_rate);
+        }
+        self
+    }
+
     pub fn commands(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
     }

@@ -19,7 +19,7 @@
 ## 限制
 
 - CPU 限额是硬编码 50%，尚未可配置；
-- 内存/进程数上限是硬编码常量，尚未可配置；
+- 内存/进程数/CPU 上限默认硬编码，可用 `Registry::with_job_limits` 重配；
 - 没有受限令牌/AppContainer；
 - 嵌套 Job 依赖 Windows 8+；
 - 非 Windows 无此机制。

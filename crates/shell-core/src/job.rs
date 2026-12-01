@@ -63,6 +63,44 @@ impl JobObject {
         }
     }
 
+    pub fn set_limits(
+        &self,
+        process_memory: u64,
+        job_memory: u64,
+        processes: u32,
+        cpu_rate: u32,
+    ) -> bool {
+        unsafe {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                | JOB_OBJECT_LIMIT_JOB_MEMORY;
+            info.BasicLimitInformation.ActiveProcessLimit = processes;
+            info.ProcessMemoryLimit = process_memory as usize;
+            info.JobMemoryLimit = job_memory as usize;
+            let ok = SetInformationJobObject(
+                self.handle,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return false;
+            }
+            let mut cpu: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
+            cpu.ControlFlags =
+                JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+            cpu.Anonymous.CpuRate = cpu_rate;
+            SetInformationJobObject(
+                self.handle,
+                JobObjectCpuRateControlInformation,
+                &cpu as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+            ) != 0
+        }
+    }
+
     pub fn limits(&self) -> Option<(u64, u64, u32)> {
         unsafe {
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();

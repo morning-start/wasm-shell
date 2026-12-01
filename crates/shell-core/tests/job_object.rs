@@ -42,3 +42,16 @@ fn dropping_registry_kills_background_child() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn job_limits_are_configurable() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-jobcfg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir).with_job_limits(64 * 1024 * 1024, 128 * 1024 * 1024, 8, 2500);
+    let limits = registry.job_limits().expect("limits");
+    assert_eq!(limits.0, 64 * 1024 * 1024);
+    assert_eq!(limits.1, 128 * 1024 * 1024);
+    assert_eq!(limits.2, 8);
+    assert_eq!(registry.job_cpu_rate(), Some(2500));
+    let _ = std::fs::remove_dir_all(&dir);
+}
