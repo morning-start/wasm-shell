@@ -2564,6 +2564,13 @@ fn apply_printf_spec(value: &str, spec: &str) -> String {
 }
 
 fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
+    if argv.get(1).map(String::as_str) == Some("-l") {
+        return CommandOutput {
+            stdout: b"HUP INT QUIT KILL TERM\n".to_vec(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        };
+    }
     if argv.get(1).map(String::as_str) == Some("-p") {
         let filter = argv.get(2).map(|value| value.to_ascii_uppercase());
         let mut stdout = String::new();
