@@ -837,6 +837,52 @@ impl ArithParser<'_> {
     }
 
     fn expression(&mut self) -> Result<i64, ExpandError> {
+        self.bit_or()
+    }
+
+    fn bit_or(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.bit_xor()?;
+        while self.peek() == Some('|') && self.chars.get(self.pos + 1) != Some(&'|') {
+            self.pos += 1;
+            value |= self.bit_xor()?;
+        }
+        Ok(value)
+    }
+
+    fn bit_xor(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.bit_and()?;
+        while self.peek() == Some('^') {
+            self.pos += 1;
+            value ^= self.bit_and()?;
+        }
+        Ok(value)
+    }
+
+    fn bit_and(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.shift()?;
+        while self.peek() == Some('&') && self.chars.get(self.pos + 1) != Some(&'&') {
+            self.pos += 1;
+            value &= self.shift()?;
+        }
+        Ok(value)
+    }
+
+    fn shift(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.additive()?;
+        loop {
+            if self.peek() == Some('<') && self.chars.get(self.pos + 1) == Some(&'<') {
+                self.pos += 2;
+                value = value.wrapping_shl(self.additive()? as u32);
+            } else if self.peek() == Some('>') && self.chars.get(self.pos + 1) == Some(&'>') {
+                self.pos += 2;
+                value = value.wrapping_shr(self.additive()? as u32);
+            } else {
+                return Ok(value);
+            }
+        }
+    }
+
+    fn additive(&mut self) -> Result<i64, ExpandError> {
         let mut value = self.term()?;
         loop {
             match self.peek() {

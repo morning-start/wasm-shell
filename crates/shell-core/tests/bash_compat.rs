@@ -33,6 +33,11 @@ fn arithmetic_expansion() {
     let output = registry.run_line("echo $(((1 + 2) * 3))", &[]).expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "9\n");
 
+    let output = registry
+        .run_line("echo $((6 & 3)) $((5 | 2)) $((5 ^ 1)) $((1 << 4))", &[])
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "2 7 4 16\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
