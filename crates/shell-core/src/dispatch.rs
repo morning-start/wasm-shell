@@ -1036,6 +1036,8 @@ impl Registry {
                 self.wait_jobs(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("kill") {
                 self.kill_builtin(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("disown") {
+                self.disown_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("type") {
                 self.type_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("shift") {
@@ -1854,6 +1856,34 @@ impl Registry {
         }
     }
 
+    fn disown_builtin(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        if args.is_empty() {
+            session.jobs.clear();
+            return CommandOutput {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                exit_code: 0,
+            };
+        }
+        let mut status = 0;
+        for arg in args {
+            let Some(id) = arg.strip_prefix('%').and_then(|id| id.parse::<u32>().ok()) else {
+                status = 1;
+                continue;
+            };
+            if let Some(index) = session.jobs.iter().position(|job| job.id == id) {
+                session.jobs.remove(index);
+            } else {
+                status = 1;
+            }
+        }
+        CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: status,
+        }
+    }
+
     fn kill_builtin(&self, args: &[String], session: &mut Session) -> CommandOutput {
         let mut targets: Vec<&str> = Vec::new();
         for arg in args {
@@ -2291,6 +2321,7 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "jobs"
             | "wait"
             | "kill"
+            | "disown"
             | "shift"
             | "local"
             | "break"

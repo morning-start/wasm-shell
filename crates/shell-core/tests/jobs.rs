@@ -137,3 +137,24 @@ fn background_rejects_builtins() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("only native"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn disown_removes_job_without_waiting() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-disown-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir);
+    let mut session = Session::new(&Vars::default());
+
+    registry
+        .run_line_in_session("cmd /C ping -n 20 127.0.0.1 &", &[], &mut session)
+        .expect("start");
+    assert_eq!(session.jobs.len(), 1);
+
+    let output = registry
+        .run_line_in_session("disown %1", &[], &mut session)
+        .expect("disown");
+    assert_eq!(output.exit_code, 0);
+    assert!(session.jobs.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
