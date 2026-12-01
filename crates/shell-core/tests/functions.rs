@@ -60,3 +60,19 @@ fn functions_define_call_and_restore_positionals() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn local_restores_outer_variable() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-local-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir);
+    let output = registry
+        .run_line(
+            "f() { local X=inner; echo in:$X; }; X=outer; f; echo out:$X",
+            &[],
+        )
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("in:inner"), "{stdout}");
+    assert!(stdout.contains("out:outer"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

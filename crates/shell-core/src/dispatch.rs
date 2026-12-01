@@ -91,6 +91,7 @@ pub struct Session {
     pub traps: BTreeMap<String, String>,
     pub exit_trap_ran: bool,
     pub err_trap_running: bool,
+    pub local_frames: Vec<BTreeMap<String, Option<String>>>,
 }
 
 pub struct Job {
@@ -119,6 +120,7 @@ impl Session {
             traps: BTreeMap::new(),
             exit_trap_ran: false,
             err_trap_running: false,
+            local_frames: Vec::new(),
         }
     }
 }
@@ -829,9 +831,20 @@ impl Registry {
                         session.vars.set((index + 1).to_string(), arg.clone());
                     }
                     session.function_depth += 1;
+                    session.local_frames.push(BTreeMap::new());
                     let mut result = self.exec_items(&body, stdin, session)?;
                     if let Some(code) = session.return_requested.take() {
                         result.exit_code = code;
+                    }
+                    if let Some(frame) = session.local_frames.pop() {
+                        for (name, previous) in frame {
+                            match previous {
+                                Some(value) => session.vars.set(name, value),
+                                None => {
+                                    session.vars.remove(&name);
+                                }
+                            }
+                        }
                     }
                     session.function_depth -= 1;
                     for index in 1..=9 {
@@ -1009,6 +1022,8 @@ impl Registry {
                 shift_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("command") {
                 self.command_builtin(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("local") {
+                local_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
@@ -2225,6 +2240,7 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "wait"
             | "kill"
             | "shift"
+            | "local"
             | "break"
             | "continue"
             | "return"
@@ -2524,6 +2540,33 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
         };
     }
     session.traps.insert(signal, argv[1].clone());
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: 0,
+    }
+}
+
+fn local_builtin(args: &[String], session: &mut Session) -> CommandOutput {
+    if session.function_depth == 0 {
+        return CommandOutput {
+            stdout: Vec::new(),
+            stderr: b"local: can only be used in a function\n".to_vec(),
+            exit_code: 1,
+        };
+    }
+    for arg in args {
+        let (name, value) = match arg.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (arg.as_str(), Some(String::new())),
+        };
+        if let Some(frame) = session.local_frames.last_mut() {
+            if !frame.contains_key(name) {
+                frame.insert(name.to_string(), session.vars.get(name).map(str::to_string));
+            }
+        }
+        session.vars.set(name.to_string(), value.unwrap_or_default());
+    }
     CommandOutput {
         stdout: Vec::new(),
         stderr: Vec::new(),
