@@ -55,6 +55,36 @@ fn background_job_is_listed_and_waited() {
 
 #[cfg(windows)]
 #[test]
+fn wait_n_returns_first_finished_job() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-waitn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir);
+    let mut session = Session::new(&Vars::default());
+
+    registry
+        .run_line_in_session("cmd /C ping -n 2 127.0.0.1 &", &[], &mut session)
+        .expect("start 1");
+    registry
+        .run_line_in_session("cmd /C ping -n 4 127.0.0.1 &", &[], &mut session)
+        .expect("start 2");
+    assert_eq!(session.jobs.len(), 2);
+
+    let output = registry
+        .run_line_in_session("wait -n", &[], &mut session)
+        .expect("wait -n");
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(session.jobs.len(), 1);
+
+    registry
+        .run_line_in_session("wait", &[], &mut session)
+        .expect("wait");
+    assert!(session.jobs.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+#[test]
 fn background_rejects_builtins() {
     let dir = std::env::temp_dir().join(format!("wasm-shell-jobs-b-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");

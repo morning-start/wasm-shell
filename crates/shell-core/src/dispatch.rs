@@ -1469,6 +1469,9 @@ impl Registry {
     }
 
     fn wait_jobs(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        if args.first().map(String::as_str) == Some("-n") {
+            return self.wait_any_job(session);
+        }
         let wanted: Option<u32> = args
             .first()
             .and_then(|arg| arg.strip_prefix('%'))
@@ -1512,6 +1515,47 @@ impl Registry {
             stdout: stdout.into_bytes(),
             stderr: Vec::new(),
             exit_code: last_status,
+        }
+    }
+
+    fn wait_any_job(&self, session: &mut Session) -> CommandOutput {
+        loop {
+            if crate::interrupt::take() {
+                return CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: b"wait: interrupted\n".to_vec(),
+                    exit_code: 130,
+                };
+            }
+            if session.jobs.is_empty() {
+                return CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    exit_code: 0,
+                };
+            }
+            for index in 0..session.jobs.len() {
+                match session.jobs[index].child.try_wait() {
+                    Ok(Some(status)) => {
+                        let job = session.jobs.remove(index);
+                        return CommandOutput {
+                            stdout: format!("[{}] Done\t{}\n", job.id, job.command).into_bytes(),
+                            stderr: Vec::new(),
+                            exit_code: status.code().unwrap_or(1).max(0) as u32,
+                        };
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        let job = session.jobs.remove(index);
+                        return CommandOutput {
+                            stdout: Vec::new(),
+                            stderr: format!("wait: {}: {err}\n", job.id).into_bytes(),
+                            exit_code: 1,
+                        };
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 
