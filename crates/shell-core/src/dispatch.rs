@@ -297,6 +297,13 @@ impl Registry {
         &self.sandbox
     }
 
+    /// Windows only: the configured (process memory, job memory, process count)
+    /// limits, for diagnostics and tests.
+    #[cfg(windows)]
+    pub fn job_limits(&self) -> Option<(u64, u64, u32)> {
+        self.job.as_ref().and_then(|job| job.limits())
+    }
+
     pub fn commands(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
     }

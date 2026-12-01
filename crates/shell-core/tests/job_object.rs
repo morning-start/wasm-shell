@@ -30,6 +30,9 @@ fn dropping_registry_kills_background_child() {
     );
 
     let registry = registry(&dir);
+    let limits = registry.job_limits().expect("job limits");
+    assert_eq!(limits.2, 64);
+    assert!(limits.0 > 0 && limits.1 >= limits.0);
     registry.run_line(&command, &[]).expect("start");
     drop(registry);
 
