@@ -66,6 +66,10 @@ fn array_literal_and_expansions() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "fallback:\n");
 
     let output = registry
+        .run_line("p=/a/b/c.txt; echo \"${p##*/}:${p%.*}\"", &[])
+        .expect("glob trim");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "c.txt:/a/b/c\n");
+    let output = registry
         .run_line("p=foobar; echo \"${p#foo}:${p%bar}\"", &[])
         .expect("trim");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "bar:foo\n");

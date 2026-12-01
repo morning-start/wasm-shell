@@ -419,7 +419,12 @@ fn expand_dollar(
                 }
             }
 
-            for (operator, prefix) in [("##", true), ("#", true), ("%%", false), ("%", false)] {
+            for (operator, prefix, longest) in [
+                ("##", true, true),
+                ("#", true, false),
+                ("%%", false, true),
+                ("%", false, false),
+            ] {
                 if let Some(index) = content.find(operator) {
                     let name = &content[..index];
                     let pattern = &content[index + operator.len()..];
@@ -429,13 +434,32 @@ fn expand_dollar(
                             .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
                     {
                         let value = lookup(vars, name)?;
-                        let trimmed = if prefix {
-                            value.strip_prefix(pattern).unwrap_or(value)
+                        let boundaries = value
+                            .char_indices()
+                            .map(|(index, _)| index)
+                            .chain(std::iter::once(value.len()));
+                        let mut cuts: Vec<usize> = boundaries
+                            .filter(|&index| {
+                                if prefix {
+                                    glob_match(pattern, &value[..index])
+                                } else {
+                                    glob_match(pattern, &value[index..])
+                                }
+                            })
+                            .collect();
+                        cuts.sort_unstable();
+                        let cut = if longest {
+                            if prefix { cuts.last() } else { cuts.first() }
+                        } else if prefix {
+                            cuts.first()
                         } else {
-                            value.strip_suffix(pattern).unwrap_or(value)
+                            cuts.last()
                         };
-                        out.push_str(trimmed);
-                        return Ok(i);
+                        if let Some(cut) = cut {
+                            let trimmed = if prefix { &value[*cut..] } else { &value[..*cut] };
+                            out.push_str(trimmed);
+                            return Ok(i);
+                        }
                     }
                 }
             }
@@ -666,6 +690,20 @@ mod tests {
         assert!(expand_word("${NOPE:?missing}", &vars(), 0).is_err());
     }
 }
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    fn go(pattern: &[char], text: &[char]) -> bool {
+        match pattern.first() {
+            None => text.is_empty(),
+            Some('*') => go(&pattern[1..], text) || (!text.is_empty() && go(pattern, &text[1..])),
+            Some('?') => !text.is_empty() && go(&pattern[1..], &text[1..]),
+            Some(ch) => text.first() == Some(ch) && go(&pattern[1..], &text[1..]),
+        }
+    }
+    go(&pattern, &text)
+}
+
 fn eval_arithmetic(expr: &str, vars: &Vars) -> Result<i64, ExpandError> {
     let chars: Vec<char> = expr.chars().collect();
     let mut parser = ArithParser {
