@@ -193,7 +193,8 @@ fn run(cli: Cli) -> Result<u8> {
             );
             let mut editor: Editor<ShellHelper, rustyline::history::DefaultHistory> =
                 Editor::new()?;
-            editor.set_helper(Some(ShellHelper { commands }));
+            let cwd = registry.sandbox().cwd_mount().host.clone();
+            editor.set_helper(Some(ShellHelper { commands, cwd }));
             let history = history_path();
             if let Some(path) = &history {
                 let _ = editor.load_history(path);
@@ -234,6 +235,11 @@ fn run(cli: Cli) -> Result<u8> {
                 match registry.run_line_in_session(&source, &[], &mut session) {
                     Ok(output) => {
                         write_output(&output)?;
+                        if let Some(helper) = editor.helper_mut() {
+                            if let Ok(sandbox) = registry.sandbox().with_cwd(&session.cwd) {
+                                helper.cwd = sandbox.cwd_mount().host.clone();
+                            }
+                        }
                         if let Some(code) = session.exit_requested {
                             if let Some(path) = &history {
                                 let _ = editor.save_history(path);
@@ -381,6 +387,7 @@ mod tests {
 }
 struct ShellHelper {
     commands: Vec<String>,
+    cwd: PathBuf,
 }
 
 impl Completer for ShellHelper {
@@ -392,7 +399,7 @@ impl Completer for ShellHelper {
         pos: usize,
         _ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<String>)> {
-        Ok(complete_command(&self.commands, line, pos))
+        Ok(complete_line(&self.commands, &self.cwd, line, pos))
     }
 }
 
@@ -410,42 +417,93 @@ fn history_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .map(|dir| dir.join(".wasm-shell_history"))
 }
-fn complete_command(commands: &[String], line: &str, pos: usize) -> (usize, Vec<String>) {
+fn complete_line(
+    commands: &[String],
+    cwd: &std::path::Path,
+    line: &str,
+    pos: usize,
+) -> (usize, Vec<String>) {
     let start = line[..pos]
         .rfind(|ch: char| ch.is_whitespace())
         .map(|index| index + 1)
         .unwrap_or(0);
-    if start != 0 {
+    if start == 0 {
+        let prefix = &line[..pos];
+        return (
+            start,
+            commands
+                .iter()
+                .filter(|command| command.starts_with(prefix))
+                .cloned()
+                .collect(),
+        );
+    }
+
+    let word = &line[start..pos];
+    if word.starts_with('-') || word.contains('$') {
         return (start, Vec::new());
     }
-    let prefix = &line[..pos];
-    (
-        start,
-        commands
-            .iter()
-            .filter(|command| command.starts_with(prefix))
-            .cloned()
-            .collect(),
-    )
+    let split = word.rfind(|ch: char| ch == '/' || ch == '\\');
+    let (dir_part, name_prefix) = match split {
+        Some(index) => (&word[..=index], &word[index + 1..]),
+        None => ("", word),
+    };
+    if dir_part.starts_with('/') || dir_part.starts_with('\\') {
+        return (start, Vec::new());
+    }
+    let directory = if dir_part.is_empty() {
+        cwd.to_path_buf()
+    } else {
+        cwd.join(dir_part.trim_matches(|ch| ch == '/' || ch == '\\'))
+    };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return (start, Vec::new());
+    };
+    let mut matches = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with(name_prefix) {
+            continue;
+        }
+        let mut display = format!("{dir_part}{name}");
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            display.push('/');
+        }
+        matches.push(display);
+    }
+    matches.sort();
+    (start, matches)
 }
 
 #[cfg(test)]
 mod completion_tests {
-    use super::complete_command;
+    use super::complete_line;
+    use std::path::Path;
 
     #[test]
     fn completes_first_command_word() {
         let commands = vec!["cat".to_string(), "echo".to_string(), "export".to_string()];
-        let (start, matches) = complete_command(&commands, "e", 1);
+        let (start, matches) = complete_line(&commands, Path::new("."), "e", 1);
         assert_eq!(start, 0);
         assert_eq!(matches, vec!["echo".to_string(), "export".to_string()]);
     }
 
     #[test]
-    fn does_not_complete_arguments() {
-        let commands = vec!["echo".to_string()];
-        let (start, matches) = complete_command(&commands, "echo ec", 7);
-        assert_eq!(start, 5);
-        assert!(matches.is_empty());
+    fn completes_file_arguments() {
+        let dir = std::env::temp_dir().join(format!("wasm-shell-complete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("adir")).expect("dir");
+        std::fs::write(dir.join("alpha.txt"), "x").expect("alpha");
+        std::fs::write(dir.join("beta.txt"), "x").expect("beta");
+
+        let commands = vec!["cat".to_string()];
+        let (start, matches) = complete_line(&commands, &dir, "cat al", 6);
+        assert_eq!(start, 4);
+        assert_eq!(matches, vec!["alpha.txt".to_string()]);
+
+        let (_, matches) = complete_line(&commands, &dir, "cat a", 5);
+        assert_eq!(matches, vec!["adir/".to_string(), "alpha.txt".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
