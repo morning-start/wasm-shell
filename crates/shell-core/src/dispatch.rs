@@ -991,7 +991,9 @@ impl Registry {
                 continue;
             }
 
-            let output = if expanded.argv.first().map(String::as_str) == Some("trap") {
+            let output = if expanded.argv.first().map(String::as_str) == Some("printf") {
+                printf_builtin(&expanded.argv)
+            } else if expanded.argv.first().map(String::as_str) == Some("trap") {
                 trap_builtin(&expanded.argv, session)
             } else if expanded.argv.first().map(String::as_str) == Some("jobs") {
                 self.list_jobs(session)
@@ -1723,6 +1725,7 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "source"
             | "."
             | "trap"
+            | "printf"
             | "jobs"
             | "wait"
             | "break"
@@ -1817,6 +1820,110 @@ fn set_shell_var(vars: &mut Vars, name: &str, value: &str) {
         vars.set(format!("{name}[*]"), items.join(" "));
     } else {
         vars.set(name, value);
+    }
+}
+
+fn printf_builtin(argv: &[String]) -> CommandOutput {
+    let Some(format) = argv.get(1) else {
+        return CommandOutput {
+            stdout: Vec::new(),
+            stderr: b"printf: usage: printf format [arguments]\n".to_vec(),
+            exit_code: 2,
+        };
+    };
+    let args = &argv[2..];
+    let mut out = String::new();
+    let mut arg_index = 0;
+    loop {
+        let mut consumed = false;
+        let mut chars = format.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => match chars.next() {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => out.push('\r'),
+                    Some('a') => out.push('\x07'),
+                    Some('b') => out.push('\x08'),
+                    Some('f') => out.push('\x0c'),
+                    Some('v') => out.push('\x0b'),
+                    Some('\\') => out.push('\\'),
+                    Some(other) => out.push(other),
+                    None => out.push('\\'),
+                },
+                '%' => {
+                    let mut spec = String::new();
+                    while let Some(&next) = chars.peek() {
+                        if next == '%' || next.is_ascii_alphabetic() {
+                            break;
+                        }
+                        spec.push(next);
+                        chars.next();
+                    }
+                    let conv = chars.next().unwrap_or('%');
+                    if conv == '%' {
+                        out.push('%');
+                        continue;
+                    }
+                    consumed = true;
+                    let arg = args.get(arg_index).cloned().unwrap_or_default();
+                    arg_index += 1;
+                    match conv {
+                        's' => out.push_str(&arg),
+                        'c' => out.extend(arg.chars().take(1)),
+                        'd' | 'i' => {
+                            let value = arg.parse::<i64>().unwrap_or(0);
+                            out.push_str(&value.to_string());
+                        }
+                        'u' => {
+                            let value = arg.parse::<u64>().unwrap_or(0);
+                            out.push_str(&value.to_string());
+                        }
+                        'x' => {
+                            let value = arg.parse::<u64>().unwrap_or(0);
+                            out.push_str(&format!("{value:x}"));
+                        }
+                        'X' => {
+                            let value = arg.parse::<u64>().unwrap_or(0);
+                            out.push_str(&format!("{value:X}"));
+                        }
+                        'o' => {
+                            let value = arg.parse::<u64>().unwrap_or(0);
+                            out.push_str(&format!("{value:o}"));
+                        }
+                        'b' => {
+                            let mut esc = arg.chars();
+                            while let Some(ch) = esc.next() {
+                                if ch == '\\' {
+                                    match esc.next() {
+                                        Some('n') => out.push('\n'),
+                                        Some('t') => out.push('\t'),
+                                        Some(other) => out.push(other),
+                                        None => out.push('\\'),
+                                    }
+                                } else {
+                                    out.push(ch);
+                                }
+                            }
+                        }
+                        other => {
+                            out.push('%');
+                            out.push_str(&spec);
+                            out.push(other);
+                        }
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        if !consumed || arg_index >= args.len() {
+            break;
+        }
+    }
+    CommandOutput {
+        stdout: out.into_bytes(),
+        stderr: Vec::new(),
+        exit_code: 0,
     }
 }
 

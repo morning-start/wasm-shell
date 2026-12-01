@@ -2,7 +2,7 @@
 
 **Windows 上可直接运行的 Bash 兼容 Shell**：Bash 语法前端 + 原生 PATH 命令 + 可选 wasm 模块。wasm 模块同时可作为 Agent 的安全能力层。
 
-**现状：main 从 v0.1.0 重新起步，优先做 Windows Bash。** 已有 Bash 语法前端、控制流、函数、重定向、here-doc、变量/命令替换、REPL，以及 `cat`/`echo`/`ls`/`grep` 四个 MoonBit 模块。main 已加入原生 PATH fallback：普通模式可跑 `cmd`、`.exe`、`.cmd`/`.bat`，`--sandbox` 只允许内建 + wasm。展开后全为原生命令的管道已改为进程间流式连接（变量/引号可用）；含 glob/重定向/内建/wasm 的管道仍是缓冲式。已支持算术 `$((...))`、基础 `[[ ]]`、`source`/`.`（带位置参数）和 `read`；交互式 REPL 已支持行编辑、历史、首词命令补全、参数路径补全、变量名补全和 Ctrl-C/Ctrl-D；已支持基础索引数组、数组切片、标量 `${x:off:len}`、`${x^^}`/`${x,,}`、`${x:-default}`、`${x#pre}`/`${x%suf}`（支持 `*`/`?`/`[a-z]`）、`${x/pat/repl}`（支持 glob）、`trap ... EXIT`/`INT`/`ERR`；Ctrl-C 可中断前台原生命令；原生命令支持 `.exe/.cmd/.bat/.ps1`、长路径、`&`、`jobs`、`wait`，参数/路径补全、完整 Bash 兼容尚未完成；路线见 [路线图](docs/09-roadmap.md) 与 [ADR 0008](docs/adr/0008-native-execution.md)。
+**现状：main 从 v0.1.0 重新起步，优先做 Windows Bash。** 已有 Bash 语法前端、控制流、函数、重定向、here-doc、变量/命令替换、REPL，以及 `cat`/`echo`/`ls`/`grep` 四个 MoonBit 模块。main 已加入原生 PATH fallback：普通模式可跑 `cmd`、`.exe`、`.cmd`/`.bat`，`--sandbox` 只允许内建 + wasm。展开后全为原生命令的管道已改为进程间流式连接（变量/引号可用）；含 glob/重定向/内建/wasm 的管道仍是缓冲式。已支持算术 `$((...))`、基础 `[[ ]]`、`source`/`.`（带位置参数）和 `read`；交互式 REPL 已支持行编辑、历史、首词命令补全、参数路径补全、变量名补全和 Ctrl-C/Ctrl-D；已内建 `printf`；已支持基础索引数组、数组切片、标量 `${x:off:len}`、`${x^^}`/`${x,,}`、`${x:-default}`、`${x#pre}`/`${x%suf}`（支持 `*`/`?`/`[a-z]`）、`${x/pat/repl}`（支持 glob）、`trap ... EXIT`/`INT`/`ERR`；Ctrl-C 可中断前台原生命令；原生命令支持 `.exe/.cmd/.bat/.ps1`、长路径、`&`、`jobs`、`wait`，参数/路径补全、完整 Bash 兼容尚未完成；路线见 [路线图](docs/09-roadmap.md) 与 [ADR 0008](docs/adr/0008-native-execution.md)。
 
 ## release 构建
 
