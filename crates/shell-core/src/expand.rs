@@ -903,6 +903,14 @@ impl ArithParser<'_> {
         let mut value = self.factor()?;
         loop {
             match self.peek() {
+                Some('*') if self.chars.get(self.pos + 1) == Some(&'*') => {
+                    self.pos += 2;
+                    let exponent = self.factor()?;
+                    if exponent < 0 {
+                        return Err(ExpandError("arithmetic: negative exponent".into()));
+                    }
+                    value = value.wrapping_pow(exponent as u32);
+                }
                 Some('*') => {
                     self.pos += 1;
                     value *= self.factor()?;

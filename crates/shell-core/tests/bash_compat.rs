@@ -38,6 +38,9 @@ fn arithmetic_expansion() {
         .expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "2 7 4 16\n");
 
+    let output = registry.run_line("echo $((2 ** 10))", &[]).expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1024\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
