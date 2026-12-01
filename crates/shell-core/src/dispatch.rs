@@ -85,6 +85,7 @@ pub struct Session {
     pub function_depth: u32,
     pub return_requested: Option<u32>,
     pub pipefail: bool,
+    pub exports: BTreeMap<String, String>,
 }
 
 impl Session {
@@ -100,6 +101,7 @@ impl Session {
             function_depth: 0,
             return_requested: None,
             pipefail: false,
+            exports: BTreeMap::new(),
         }
     }
 }
@@ -395,6 +397,16 @@ impl Registry {
         stdin: &[u8],
         sandbox: &Sandbox,
     ) -> Result<CommandOutput, ShellError> {
+        self.exec_with_env(command, stdin, sandbox, &BTreeMap::new())
+    }
+
+    pub fn exec_with_env(
+        &self,
+        command: &SimpleCommand,
+        stdin: &[u8],
+        sandbox: &Sandbox,
+        env: &BTreeMap<String, String>,
+    ) -> Result<CommandOutput, ShellError> {
         let plan = RedirectPlan::build(&command.redirects, sandbox)
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
         let stdin = plan
@@ -416,7 +428,7 @@ impl Registry {
 
         let Some(path) = self.resolve(name) else {
             if self.native {
-                let output = self.exec_native(name, &command.argv, &stdin, sandbox)?;
+                let output = self.exec_native(name, &command.argv, &stdin, sandbox, env)?;
                 return self.finish(plan, output, stdout_file, stderr_file);
             }
             return Err(ShellError::NotFound(name.clone()));
@@ -442,6 +454,7 @@ impl Registry {
         argv: &[String],
         stdin: &[u8],
         sandbox: &Sandbox,
+        env: &BTreeMap<String, String>,
     ) -> Result<CommandOutput, ShellError> {
         use std::io::Write;
 
@@ -462,6 +475,7 @@ impl Registry {
         };
         command
             .current_dir(&sandbox.cwd_mount().host)
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -754,7 +768,49 @@ impl Registry {
                 continue;
             }
 
-            let output = self.exec(&expanded, &input, &sandbox)?;
+            let output = if expanded.argv.first().map(String::as_str) == Some("export") {
+                if expanded.argv.len() == 1 && expanded.assignments.is_empty() {
+                    let mut lines = String::new();
+                    for (name, value) in &session.exports {
+                        lines.push_str(&format!("declare -x {name}=\"{value}\"\n"));
+                    }
+                    if lines.is_empty() {
+                        lines.push_str(&format!(
+                            "{}",
+                            session
+                                .exports
+                                .iter()
+                                .map(|(name, value)| format!("export {name}={value}\n"))
+                                .collect::<String>()
+                        ));
+                    }
+                    CommandOutput {
+                        stdout: lines.into_bytes(),
+                        stderr: Vec::new(),
+                        exit_code: 0,
+                    }
+                } else {
+                    for (name, value) in &expanded.assignments {
+                        session.vars.set(name.clone(), value.clone());
+                        session.exports.insert(name.clone(), value.clone());
+                    }
+                    for arg in &expanded.argv[1..] {
+                        if let Some((name, value)) = arg.split_once('=') {
+                            session.vars.set(name.to_string(), value.to_string());
+                            session.exports.insert(name.to_string(), value.to_string());
+                        } else if let Some(value) = session.vars.get(arg).map(str::to_string) {
+                            session.exports.insert(arg.clone(), value);
+                        }
+                    }
+                    CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                        exit_code: 0,
+                    }
+                }
+            } else {
+                self.exec_with_env(&expanded, &input, &sandbox, &session.exports)?
+            };
             session.last_status = output.exit_code;
             if output.exit_code != 0 {
                 pipe_status = output.exit_code;

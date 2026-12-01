@@ -54,3 +54,22 @@ fn cmd_script_runs_through_cmd_exe() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn exported_variables_reach_native_children() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-env-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let native = registry(&dir, true);
+    let output = native
+        .run_line("export WASM_TEST=hello; cmd /C echo %WASM_TEST%", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hello"));
+
+    let sandboxed = registry(&dir, false);
+    let output = sandboxed
+        .run_line("export WASM_TEST=hello; cmd /C echo %WASM_TEST%", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 127);
+    let _ = std::fs::remove_dir_all(&dir);
+}
