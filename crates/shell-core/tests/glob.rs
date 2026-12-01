@@ -187,6 +187,17 @@ fn dotglob_includes_hidden_and_shopt_q_reports() {
         .expect("shopt -q dotglob");
     assert_eq!(output.exit_code, 0);
 
+    registry
+        .run_line_in_session("shopt -s failglob", &[], &mut session)
+        .expect("shopt -s failglob");
+    let error = registry
+        .run_line_in_session("echo *.nomatch", &[], &mut session)
+        .expect_err("expected glob failure");
+    assert!(
+        error.to_string().contains("no match"),
+        "{error}"
+    );
+
     let output = registry.run_line_in_session("shopt", &[], &mut session).expect("shopt");
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     assert!(stdout.contains("dotglob"), "{stdout}");

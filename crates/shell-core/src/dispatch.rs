@@ -30,6 +30,7 @@ pub enum ShellError {
     },
     Redirect(String),
     Expansion(String),
+    GlobNoMatch(String),
     Exit(u32),
 }
 
@@ -41,6 +42,7 @@ impl ShellError {
             ShellError::Module { .. } => 70,
             ShellError::Redirect(_) => 1,
             ShellError::Expansion(_) => 2,
+            ShellError::GlobNoMatch(_) => 1,
             ShellError::Exit(code) => *code as i32,
         }
     }
@@ -54,6 +56,7 @@ impl fmt::Display for ShellError {
             ShellError::Module { command, source } => write!(f, "{command}: {source}"),
             ShellError::Redirect(message) => write!(f, "{message}"),
             ShellError::Expansion(message) => write!(f, "{message}"),
+            ShellError::GlobNoMatch(pattern) => write!(f, "{pattern}: no match"),
             ShellError::Exit(code) => write!(f, "exit {code}"),
         }
     }
@@ -94,6 +97,7 @@ pub struct Session {
     pub local_frames: Vec<BTreeMap<String, Option<String>>>,
     pub nullglob: bool,
     pub dotglob: bool,
+    pub failglob: bool,
 }
 
 pub struct Job {
@@ -125,6 +129,7 @@ impl Session {
             local_frames: Vec::new(),
             nullglob: false,
             dotglob: false,
+            failglob: false,
         }
     }
 }
@@ -356,7 +361,14 @@ impl Registry {
         let mut argv = Vec::with_capacity(command.argv.len());
         for word in &command.argv {
             let fields = self.expand_fields(word, session)?;
-            argv.extend(self.glob_fields(word, fields, sandbox, session.nullglob, session.dotglob)?);
+            argv.extend(self.glob_fields(
+                word,
+                fields,
+                sandbox,
+                session.nullglob,
+                session.dotglob,
+                session.failglob,
+            )?);
         }
 
         let mut redirects = Vec::with_capacity(command.redirects.len());
@@ -430,15 +442,18 @@ impl Registry {
         sandbox: &Sandbox,
         nullglob: bool,
         dotglob: bool,
+        failglob: bool,
     ) -> Result<Vec<String>, ShellError> {
         if word_has_quote(raw) {
             return Ok(fields);
         }
         let mut out = Vec::new();
         for field in fields {
+            let mut matched = false;
             if has_unquoted_glob(raw) || field_has_glob(&field) {
                 match sandbox.glob(&field) {
                     Ok(matches) if !matches.is_empty() => {
+                        matched = true;
                         if dotglob {
                             out.extend(matches);
                         } else {
@@ -452,12 +467,14 @@ impl Registry {
                             }
                         }
                     }
+                    _ if failglob => return Err(ShellError::GlobNoMatch(field.clone())),
                     _ if nullglob => {}
                     _ => out.push(field),
                 }
             } else {
                 out.push(field);
             }
+            let _ = matched;
         }
         Ok(out)
     }
@@ -2131,7 +2148,14 @@ impl Registry {
                 let mut break_outer = false;
                 for raw in words {
                     let fields = self.expand_fields(raw, session)?;
-                    let values = self.glob_fields(raw, fields, &sandbox, session.nullglob, session.dotglob)?;
+                    let values = self.glob_fields(
+                        raw,
+                        fields,
+                        &sandbox,
+                        session.nullglob,
+                        session.dotglob,
+                        session.failglob,
+                    )?;
                     for value in values {
                         session.vars.set(var.clone(), value);
                         let out = self.exec_items(body, stdin, session)?;
@@ -2760,8 +2784,9 @@ fn shopt_builtin(args: &[String], session: &mut Session) -> CommandOutput {
     if names.is_empty() && !query_only {
         return CommandOutput {
             stdout: format!(
-                "dotglob\t{}\nnullglob\t{}\n",
+                "dotglob\t{}\nfailglob\t{}\nnullglob\t{}\n",
                 if session.dotglob { "on" } else { "off" },
+                if session.failglob { "on" } else { "off" },
                 if session.nullglob { "on" } else { "off" }
             )
             .into_bytes(),
@@ -2774,6 +2799,7 @@ fn shopt_builtin(args: &[String], session: &mut Session) -> CommandOutput {
         let slot = match name {
             "nullglob" => &mut session.nullglob,
             "dotglob" => &mut session.dotglob,
+            "failglob" => &mut session.failglob,
             _ => {
                 status = 1;
                 continue;
