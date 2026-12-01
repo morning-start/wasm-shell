@@ -131,3 +131,38 @@ fn glob_in_subdirectory_and_absolute_mount() {
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&data);
 }
+#[test]
+fn nullglob_removes_unmatched_patterns() {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    if !modules.join("echo/echo.component.wasm").exists() {
+        eprintln!("skipping: build echo first");
+        return;
+    }
+    let dir = fixture("glob-null");
+    let registry = registry(&dir);
+
+    let output = registry
+        .run_line("echo *.nomatch", &[])
+        .expect("run");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("*.nomatch"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    let mut session = shell_core::Session::new(&shell_core::Vars::default());
+    registry
+        .run_line_in_session("shopt -s nullglob", &[], &mut session)
+        .expect("shopt -s");
+    assert!(session.nullglob);
+    assert!(session.nullglob);
+    let output = registry
+        .run_line_in_session("echo *.nomatch", &[], &mut session)
+        .expect("run");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+        "stdout={:?}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

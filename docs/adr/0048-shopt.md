@@ -1,0 +1,17 @@
+# ADR 0048: `shopt` and `nullglob`
+
+## 状态
+
+接受（main）
+
+## 决策
+
+- `shopt` 无参数列出 `nullglob on|off`；
+- `shopt -s nullglob` 开启：未匹配的 glob 展开为空字段；
+- `shopt -u nullglob` 关闭：保持原文（默认）。
+
+## 限制
+
+- 只支持 `nullglob`，其他选项名返回 1；
+- 不实现 `failglob`/`dotglob`/`extglob`；
+- `shopt -q` 未实现。

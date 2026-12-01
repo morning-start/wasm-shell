@@ -92,6 +92,7 @@ pub struct Session {
     pub exit_trap_ran: bool,
     pub err_trap_running: bool,
     pub local_frames: Vec<BTreeMap<String, Option<String>>>,
+    pub nullglob: bool,
 }
 
 pub struct Job {
@@ -121,6 +122,7 @@ impl Session {
             exit_trap_ran: false,
             err_trap_running: false,
             local_frames: Vec::new(),
+            nullglob: false,
         }
     }
 }
@@ -352,7 +354,7 @@ impl Registry {
         let mut argv = Vec::with_capacity(command.argv.len());
         for word in &command.argv {
             let fields = self.expand_fields(word, session)?;
-            argv.extend(self.glob_fields(word, fields, sandbox)?);
+            argv.extend(self.glob_fields(word, fields, sandbox, session.nullglob)?);
         }
 
         let mut redirects = Vec::with_capacity(command.redirects.len());
@@ -424,6 +426,7 @@ impl Registry {
         raw: &str,
         fields: Vec<String>,
         sandbox: &Sandbox,
+        nullglob: bool,
     ) -> Result<Vec<String>, ShellError> {
         if word_has_quote(raw) {
             return Ok(fields);
@@ -433,6 +436,7 @@ impl Registry {
             if has_unquoted_glob(raw) || field_has_glob(&field) {
                 match sandbox.glob(&field) {
                     Ok(matches) if !matches.is_empty() => out.extend(matches),
+                    _ if nullglob => {}
                     _ => out.push(field),
                 }
             } else {
@@ -1098,6 +1102,8 @@ impl Registry {
                 local_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("unset") {
                 unset_builtin(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("shopt") {
+                shopt_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
@@ -2109,7 +2115,7 @@ impl Registry {
                 let mut break_outer = false;
                 for raw in words {
                     let fields = self.expand_fields(raw, session)?;
-                    let values = self.glob_fields(raw, fields, &sandbox)?;
+                    let values = self.glob_fields(raw, fields, &sandbox, session.nullglob)?;
                     for value in values {
                         session.vars.set(var.clone(), value);
                         let out = self.exec_items(body, stdin, session)?;
@@ -2363,6 +2369,7 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "export"
             | "set"
             | "unset"
+            | "shopt"
             | "read"
             | "source"
             | "."
@@ -2719,6 +2726,45 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
         stdout: Vec::new(),
         stderr: Vec::new(),
         exit_code: 0,
+    }
+}
+
+fn shopt_builtin(args: &[String], session: &mut Session) -> CommandOutput {
+    let mut enable = None;
+    let mut names: Vec<&str> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "-s" => enable = Some(true),
+            "-u" => enable = Some(false),
+            other => names.push(other),
+        }
+    }
+    if names.is_empty() {
+        return CommandOutput {
+            stdout: format!(
+                "nullglob\t{}\n",
+                if session.nullglob { "on" } else { "off" }
+            )
+            .into_bytes(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        };
+    }
+    let mut status = 0;
+    for name in names {
+        if name != "nullglob" {
+            status = 1;
+            continue;
+        }
+        match enable {
+            Some(value) => session.nullglob = value,
+            None => {}
+        }
+    }
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: status,
     }
 }
 
