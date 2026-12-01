@@ -1005,6 +1005,8 @@ impl Registry {
                 self.kill_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("type") {
                 self.type_builtin(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("shift") {
+                shift_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
@@ -2172,6 +2174,7 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "jobs"
             | "wait"
             | "kill"
+            | "shift"
             | "break"
             | "continue"
             | "return"
@@ -2471,6 +2474,41 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
         };
     }
     session.traps.insert(signal, argv[1].clone());
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: 0,
+    }
+}
+
+fn shift_builtin(args: &[String], session: &mut Session) -> CommandOutput {
+    let count = args
+        .first()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(1);
+    let available = (1..=9)
+        .take_while(|index| session.vars.get(&index.to_string()).is_some())
+        .count();
+    if available == 0 || count > available {
+        return CommandOutput {
+            stdout: Vec::new(),
+            stderr: b"shift: not enough positional parameters\n".to_vec(),
+            exit_code: 1,
+        };
+    }
+    for index in 1..=9 {
+        let source = index + count;
+        if source <= 9 {
+            match session.vars.get(&source.to_string()).map(str::to_string) {
+                Some(value) => session.vars.set(index.to_string(), value),
+                None => {
+                    session.vars.remove(&index.to_string());
+                }
+            }
+        } else {
+            session.vars.remove(&index.to_string());
+        }
+    }
     CommandOutput {
         stdout: Vec::new(),
         stderr: Vec::new(),

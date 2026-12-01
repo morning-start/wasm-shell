@@ -25,6 +25,11 @@ fn source_runs_in_current_session_with_args() {
         "X=from-source\necho \"arg:$1:$2\"\n",
     )
     .expect("write");
+    std::fs::write(
+        dir.join("shift.sh"),
+        "echo \"before:$1:$2\"\nshift\necho \"after:$1\"\nshift 5\necho \"bad=$?\"\n",
+    )
+    .expect("write");
 
     let registry = registry(&dir);
     let output = registry
@@ -34,6 +39,14 @@ fn source_runs_in_current_session_with_args() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("arg:one:two"), "{stdout}");
     assert!(stdout.contains("X=from-source"), "{stdout}");
+
+    let output = registry
+        .run_line("source shift.sh one two", &[])
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("before:one:two"), "{stdout}");
+    assert!(stdout.contains("after:two"), "{stdout}");
+    assert!(stdout.contains("bad=1"), "{stdout}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
