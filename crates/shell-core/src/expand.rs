@@ -806,6 +806,7 @@ fn eval_arithmetic(expr: &str, vars: &Vars) -> Result<i64, ExpandError> {
         chars: &chars,
         pos: 0,
         vars,
+        skip: false,
     };
     let value = parser.expression()?;
     parser.skip_space();
@@ -822,6 +823,8 @@ struct ArithParser<'a> {
     chars: &'a [char],
     pos: usize,
     vars: &'a Vars,
+    /// Parse without raising evaluation errors (short-circuited RHS).
+    skip: bool,
 }
 
 impl ArithParser<'_> {
@@ -844,8 +847,16 @@ impl ArithParser<'_> {
         let mut value = self.logical_and()?;
         while self.peek() == Some('|') && self.chars.get(self.pos + 1) == Some(&'|') {
             self.pos += 2;
-            let right = self.logical_and()?;
-            value = i64::from(value != 0 || right != 0);
+            if value != 0 && !self.skip {
+                let previous = self.skip;
+                self.skip = true;
+                let _ = self.logical_and();
+                self.skip = previous;
+                value = 1;
+            } else {
+                let right = self.logical_and()?;
+                value = i64::from(value != 0 || right != 0);
+            }
         }
         Ok(value)
     }
@@ -854,8 +865,16 @@ impl ArithParser<'_> {
         let mut value = self.equality()?;
         while self.peek() == Some('&') && self.chars.get(self.pos + 1) == Some(&'&') {
             self.pos += 2;
-            let right = self.equality()?;
-            value = i64::from(value != 0 && right != 0);
+            if value == 0 && !self.skip {
+                let previous = self.skip;
+                self.skip = true;
+                let _ = self.equality();
+                self.skip = previous;
+                value = 0;
+            } else {
+                let right = self.equality()?;
+                value = i64::from(value != 0 && right != 0);
+            }
         }
         Ok(value)
     }
@@ -967,17 +986,27 @@ impl ArithParser<'_> {
                     self.pos += 1;
                     let divisor = self.power()?;
                     if divisor == 0 {
-                        return Err(ExpandError("arithmetic: division by zero".into()));
+                        if self.skip {
+                            value = 0;
+                        } else {
+                            return Err(ExpandError("arithmetic: division by zero".into()));
+                        }
+                    } else {
+                        value /= divisor;
                     }
-                    value /= divisor;
                 }
                 Some('%') => {
                     self.pos += 1;
                     let divisor = self.power()?;
                     if divisor == 0 {
-                        return Err(ExpandError("arithmetic: division by zero".into()));
+                        if self.skip {
+                            value = 0;
+                        } else {
+                            return Err(ExpandError("arithmetic: division by zero".into()));
+                        }
+                    } else {
+                        value %= divisor;
                     }
-                    value %= divisor;
                 }
                 _ => return Ok(value),
             }
@@ -990,6 +1019,9 @@ impl ArithParser<'_> {
             self.pos += 2;
             let exponent = self.power()?;
             if exponent < 0 {
+                if self.skip {
+                    return Ok(0);
+                }
                 return Err(ExpandError("arithmetic: negative exponent".into()));
             }
             return Ok(value.wrapping_pow(exponent as u32));
