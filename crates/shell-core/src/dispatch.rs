@@ -93,6 +93,7 @@ pub struct Session {
     pub err_trap_running: bool,
     pub local_frames: Vec<BTreeMap<String, Option<String>>>,
     pub nullglob: bool,
+    pub dotglob: bool,
 }
 
 pub struct Job {
@@ -123,6 +124,7 @@ impl Session {
             err_trap_running: false,
             local_frames: Vec::new(),
             nullglob: false,
+            dotglob: false,
         }
     }
 }
@@ -354,7 +356,7 @@ impl Registry {
         let mut argv = Vec::with_capacity(command.argv.len());
         for word in &command.argv {
             let fields = self.expand_fields(word, session)?;
-            argv.extend(self.glob_fields(word, fields, sandbox, session.nullglob)?);
+            argv.extend(self.glob_fields(word, fields, sandbox, session.nullglob, session.dotglob)?);
         }
 
         let mut redirects = Vec::with_capacity(command.redirects.len());
@@ -427,6 +429,7 @@ impl Registry {
         fields: Vec<String>,
         sandbox: &Sandbox,
         nullglob: bool,
+        dotglob: bool,
     ) -> Result<Vec<String>, ShellError> {
         if word_has_quote(raw) {
             return Ok(fields);
@@ -435,7 +438,20 @@ impl Registry {
         for field in fields {
             if has_unquoted_glob(raw) || field_has_glob(&field) {
                 match sandbox.glob(&field) {
-                    Ok(matches) if !matches.is_empty() => out.extend(matches),
+                    Ok(matches) if !matches.is_empty() => {
+                        if dotglob {
+                            out.extend(matches);
+                        } else {
+                            out.extend(
+                                matches
+                                    .into_iter()
+                                    .filter(|name| !name.rsplit('/').next().unwrap_or("").starts_with('.')),
+                            );
+                            if out.is_empty() && !nullglob {
+                                out.push(field);
+                            }
+                        }
+                    }
                     _ if nullglob => {}
                     _ => out.push(field),
                 }
@@ -2115,7 +2131,7 @@ impl Registry {
                 let mut break_outer = false;
                 for raw in words {
                     let fields = self.expand_fields(raw, session)?;
-                    let values = self.glob_fields(raw, fields, &sandbox, session.nullglob)?;
+                    let values = self.glob_fields(raw, fields, &sandbox, session.nullglob, session.dotglob)?;
                     for value in values {
                         session.vars.set(var.clone(), value);
                         let out = self.exec_items(body, stdin, session)?;
@@ -2731,18 +2747,21 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
 
 fn shopt_builtin(args: &[String], session: &mut Session) -> CommandOutput {
     let mut enable = None;
+    let mut query_only = false;
     let mut names: Vec<&str> = Vec::new();
     for arg in args {
         match arg.as_str() {
             "-s" => enable = Some(true),
             "-u" => enable = Some(false),
+            "-q" => query_only = true,
             other => names.push(other),
         }
     }
-    if names.is_empty() {
+    if names.is_empty() && !query_only {
         return CommandOutput {
             stdout: format!(
-                "nullglob\t{}\n",
+                "dotglob\t{}\nnullglob\t{}\n",
+                if session.dotglob { "on" } else { "off" },
                 if session.nullglob { "on" } else { "off" }
             )
             .into_bytes(),
@@ -2752,12 +2771,17 @@ fn shopt_builtin(args: &[String], session: &mut Session) -> CommandOutput {
     }
     let mut status = 0;
     for name in names {
-        if name != "nullglob" {
-            status = 1;
-            continue;
-        }
+        let slot = match name {
+            "nullglob" => &mut session.nullglob,
+            "dotglob" => &mut session.dotglob,
+            _ => {
+                status = 1;
+                continue;
+            }
+        };
         match enable {
-            Some(value) => session.nullglob = value,
+            Some(value) => *slot = value,
+            None if !*slot => status = 1,
             None => {}
         }
     }

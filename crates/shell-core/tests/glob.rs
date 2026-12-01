@@ -166,3 +166,29 @@ fn nullglob_removes_unmatched_patterns() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+#[test]
+fn dotglob_includes_hidden_and_shopt_q_reports() {
+    let dir = fixture("glob-dot");
+    let registry = registry(&dir);
+    let mut session = shell_core::Session::new(&shell_core::Vars::default());
+
+    let output = registry
+        .run_line_in_session("shopt -q nullglob", &[], &mut session)
+        .expect("shopt -q");
+    assert_eq!(output.exit_code, 1);
+
+    registry
+        .run_line_in_session("shopt -s dotglob", &[], &mut session)
+        .expect("shopt -s dotglob");
+    assert!(session.dotglob);
+
+    let output = registry
+        .run_line_in_session("shopt -q dotglob", &[], &mut session)
+        .expect("shopt -q dotglob");
+    assert_eq!(output.exit_code, 0);
+
+    let output = registry.run_line_in_session("shopt", &[], &mut session).expect("shopt");
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(stdout.contains("dotglob"), "{stdout}");
+    let _ = fs::remove_dir_all(&dir);
+}
