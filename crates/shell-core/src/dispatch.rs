@@ -88,6 +88,8 @@ pub struct Session {
     pub exports: BTreeMap<String, String>,
     pub jobs: Vec<Job>,
     pub next_job_id: u32,
+    pub traps: BTreeMap<String, String>,
+    pub exit_trap_ran: bool,
 }
 
 pub struct Job {
@@ -113,6 +115,8 @@ impl Session {
             exports: BTreeMap::new(),
             jobs: Vec::new(),
             next_job_id: 1,
+            traps: BTreeMap::new(),
+            exit_trap_ran: false,
         }
     }
 }
@@ -932,7 +936,9 @@ impl Registry {
                 continue;
             }
 
-            let output = if expanded.argv.first().map(String::as_str) == Some("jobs") {
+            let output = if expanded.argv.first().map(String::as_str) == Some("trap") {
+                trap_builtin(&expanded.argv, session)
+            } else if expanded.argv.first().map(String::as_str) == Some("jobs") {
                 self.list_jobs(session)
             } else if expanded.argv.first().map(String::as_str) == Some("wait") {
                 self.wait_jobs(&expanded.argv[1..], session)
@@ -1057,10 +1063,21 @@ impl Registry {
         session: &mut Session,
     ) -> Result<CommandOutput, ShellError> {
         let items = parse::parse_line(line)?;
-        let output = self.exec_items(&items, stdin, session);
+        let mut output = self.exec_items(&items, stdin, session)?;
+        if session.exit_requested.is_some() && !session.exit_trap_ran {
+            session.exit_trap_ran = true;
+            if let Some(command) = session.traps.get("EXIT").cloned() {
+                if let Ok(items) = parse::parse_line(&command) {
+                    if let Ok(trap_output) = self.exec_items(&items, &[], session) {
+                        output.stdout.extend_from_slice(&trap_output.stdout);
+                        output.stderr.extend_from_slice(&trap_output.stderr);
+                    }
+                }
+            }
+        }
         session.loop_control = None;
         session.return_requested = None;
-        output
+        Ok(output)
     }
 
     fn exec_items(
@@ -1640,6 +1657,42 @@ fn is_literal_native_word(word: &str) -> bool {
                 )
         })
 }
+fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
+    if argv.len() == 1 {
+        let mut stdout = String::new();
+        for (signal, command) in &session.traps {
+            stdout.push_str(&format!("trap -- '{command}' {signal}\n"));
+        }
+        return CommandOutput {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        };
+    }
+    let signal = argv.last().map(|value| value.to_ascii_uppercase()).unwrap_or_default();
+    if argv.get(1).map(String::as_str) == Some("-") {
+        session.traps.remove(&signal);
+        return CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        };
+    }
+    if argv.len() < 3 {
+        return CommandOutput {
+            stdout: Vec::new(),
+            stderr: b"trap: usage: trap COMMAND SIGNAL\n".to_vec(),
+            exit_code: 2,
+        };
+    }
+    session.traps.insert(signal, argv[1].clone());
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: 0,
+    }
+}
+
 fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> CommandOutput {
     let mut names: Vec<&str> = argv
         .iter()
