@@ -135,3 +135,17 @@ fn export_minus_n_unexports_without_unsetting() {
     assert!(stdout.contains("ready"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn type_reports_native_and_builtin() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-type-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let native = registry(&dir, true);
+    let output = native.run_line("type cmd; type echo; type nope", &[]).expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("cmd is"), "{stdout}");
+    assert!(stdout.contains("echo is"), "{stdout}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not found"));
+    assert_eq!(output.exit_code, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

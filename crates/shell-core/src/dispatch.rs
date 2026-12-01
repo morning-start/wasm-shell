@@ -1003,6 +1003,8 @@ impl Registry {
                 self.wait_jobs(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("kill") {
                 self.kill_builtin(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("type") {
+                self.type_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
@@ -1617,6 +1619,31 @@ impl Registry {
             stdout: stdout.into_bytes(),
             stderr: Vec::new(),
             exit_code: last_status,
+        }
+    }
+
+    fn type_builtin(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        let mut stdout = String::new();
+        let mut stderr = Vec::new();
+        let mut status = 0;
+        for name in args {
+            if is_shell_builtin_name(name) {
+                stdout.push_str(&format!("{name} is a shell builtin\n"));
+            } else if session.functions.contains_key(name) {
+                stdout.push_str(&format!("{name} is a function\n"));
+            } else if let Some(path) = self.resolve(name) {
+                stdout.push_str(&format!("{name} is {}\n", path.display()));
+            } else if let Some((path, _)) = Self::resolve_native(name) {
+                stdout.push_str(&format!("{name} is {}\n", path.display()));
+            } else {
+                stderr.extend_from_slice(format!("type: {name}: not found\n").as_bytes());
+                status = 1;
+            }
+        }
+        CommandOutput {
+            stdout: stdout.into_bytes(),
+            stderr,
+            exit_code: status,
         }
     }
 
