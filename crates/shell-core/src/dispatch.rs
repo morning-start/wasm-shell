@@ -1649,12 +1649,20 @@ impl Registry {
     fn list_jobs(&self, args: &[String], session: &mut Session) -> CommandOutput {
         let pid_only = args.iter().any(|arg| arg == "-p");
         let long = args.iter().any(|arg| arg == "-l");
+        let running_only = args.iter().any(|arg| arg == "-r");
+        let stopped_only = args.iter().any(|arg| arg == "-s");
         let mut stdout = String::new();
         for job in &mut session.jobs {
             if !job.done {
                 if let Ok(Some(_)) = job.child.try_wait() {
                     job.done = true;
                 }
+            }
+            if stopped_only {
+                continue;
+            }
+            if running_only && job.done {
+                continue;
             }
             if pid_only {
                 stdout.push_str(&format!("{}\n", job.child.id()));
