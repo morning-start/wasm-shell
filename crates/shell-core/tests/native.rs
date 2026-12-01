@@ -93,3 +93,19 @@ fn native_pipeline_runs_stage_by_stage() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn powershell_script_runs() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-ps1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let script = dir.join("hello.ps1");
+    std::fs::write(&script, "Write-Output 'ps1-ok'\r\n").expect("write");
+
+    let native = registry(&dir, true);
+    let line = format!("\"{}\"", script.display());
+    let output = native.run_line(&line, &[]).expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("ps1-ok"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

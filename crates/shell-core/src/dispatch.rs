@@ -564,7 +564,19 @@ impl Registry {
         let name = &argv[0];
         let (program, use_cmd) =
             Self::resolve_native(name).unwrap_or_else(|| (PathBuf::from(name), false));
-        let mut command = if use_cmd {
+        let is_powershell = program
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("ps1"))
+            .unwrap_or(false);
+        let mut command = if is_powershell {
+            let mut command = ProcessCommand::new("powershell");
+            command
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&program)
+                .args(&argv[1..]);
+            command
+        } else if use_cmd {
             let mut line = quote_cmd_arg(&program.to_string_lossy());
             for arg in &argv[1..] {
                 line.push(' ');
@@ -1550,11 +1562,14 @@ fn resolve_native_in(
         return direct.is_file().then(|| (direct.to_path_buf(), needs_cmd(direct)));
     }
 
-    let extensions: Vec<String> = pathext
+    let mut extensions: Vec<String> = pathext
         .split(';')
         .filter(|ext| !ext.is_empty())
         .map(str::to_string)
         .collect();
+    if !extensions.iter().any(|ext| ext.eq_ignore_ascii_case(".ps1")) {
+        extensions.push(".PS1".to_string());
+    }
     for dir in std::env::split_paths(path) {
         let candidate = dir.join(name);
         if candidate.is_file() {

@@ -50,6 +50,12 @@ fn read_assigns_fields_and_reports_eof() {
     assert_eq!(output.exit_code, 0);
     assert!(String::from_utf8_lossy(&output.stdout).contains("one/two"));
 
+    let output = registry
+        .run_line("read X; echo \"crlf:$X\"", b"hello\r\n")
+        .expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("crlf:hello"));
+
     let output = registry.run_line("read X", b"").expect("run");
     assert_eq!(output.exit_code, 1);
     assert!(String::from_utf8_lossy(&output.stderr).contains("end of file"));

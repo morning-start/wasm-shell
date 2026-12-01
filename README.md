@@ -2,7 +2,7 @@
 
 **Windows 上可直接运行的 Bash 兼容 Shell**：Bash 语法前端 + 原生 PATH 命令 + 可选 wasm 模块。wasm 模块同时可作为 Agent 的安全能力层。
 
-**现状：main 从 v0.1.0 重新起步，优先做 Windows Bash。** 已有 Bash 语法前端、控制流、函数、重定向、here-doc、变量/命令替换、REPL，以及 `cat`/`echo`/`ls`/`grep` 四个 MoonBit 模块。main 已加入原生 PATH fallback：普通模式可跑 `cmd`、`.exe`、`.cmd`/`.bat`，`--sandbox` 只允许内建 + wasm。全字面量原生命令之间的管道已改为进程间流式连接；含变量/glob/重定向/内建/wasm 的管道仍是缓冲式。已支持算术 `$((...))`、基础 `[[ ]]`、`source`/`.`（带位置参数）和 `read`；交互式 REPL 已支持行编辑、历史、首词命令补全和 Ctrl-C/Ctrl-D；原生命令支持 `&`、`jobs`、`wait`，参数/路径补全、完整 Bash 兼容尚未完成；路线见 [路线图](docs/09-roadmap.md) 与 [ADR 0008](docs/adr/0008-native-execution.md)。
+**现状：main 从 v0.1.0 重新起步，优先做 Windows Bash。** 已有 Bash 语法前端、控制流、函数、重定向、here-doc、变量/命令替换、REPL，以及 `cat`/`echo`/`ls`/`grep` 四个 MoonBit 模块。main 已加入原生 PATH fallback：普通模式可跑 `cmd`、`.exe`、`.cmd`/`.bat`，`--sandbox` 只允许内建 + wasm。全字面量原生命令之间的管道已改为进程间流式连接；含变量/glob/重定向/内建/wasm 的管道仍是缓冲式。已支持算术 `$((...))`、基础 `[[ ]]`、`source`/`.`（带位置参数）和 `read`；交互式 REPL 已支持行编辑、历史、首词命令补全和 Ctrl-C/Ctrl-D；原生命令支持 `.exe/.cmd/.bat/.ps1`、`&`、`jobs`、`wait`，参数/路径补全、完整 Bash 兼容尚未完成；路线见 [路线图](docs/09-roadmap.md) 与 [ADR 0008](docs/adr/0008-native-execution.md)。
 
 ## release 构建
 
@@ -117,3 +117,10 @@ wasm-shell/
 ## License
 
 [MIT](LICENSE) © 2026 morning-start
+## 安全边界
+
+- 内建命令在宿主进程内执行；
+- wasm 模块受沙箱、capabilities、fuel/内存/墙钟限制；
+- 原生命令（`.exe/.cmd/.bat/.ps1`）**不在 wasm 沙箱内**，普通模式等同用户 Shell；
+- 不可信脚本或 Agent 调用请使用 `--sandbox`，它只允许内建 + wasm；
+- 目前没有 Job Object/受限令牌，Windows 原生层不能当作安全沙箱。
