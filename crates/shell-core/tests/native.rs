@@ -109,3 +109,16 @@ fn powershell_script_runs() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn expanded_native_pipeline_streams() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-pipe-var-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let native = registry(&dir, true);
+    let output = native
+        .run_line("X=cmd; $X /C echo hello | $X /C findstr hello", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hello"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

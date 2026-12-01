@@ -665,44 +665,54 @@ impl Registry {
         command
     }
 
-    /// Only stream pipelines made entirely of literal native commands. This
-    /// avoids guessing whether expansion has side effects; anything with
-    /// variables, globs, redirects, builtins or wasm modules keeps the
-    /// buffered path.
-    fn can_stream_native(&self, pipeline: &Pipeline, session: &Session) -> bool {
+    /// Expand and stream a pipeline whose stages are all native commands.
+    /// Expansion happens before any stage runs, matching Bash's pipeline
+    /// expansion order. Anything with redirects, assignments, builtins or
+    /// wasm modules keeps the buffered path.
+    fn streamable_native(
+        &self,
+        pipeline: &Pipeline,
+        session: &Session,
+        sandbox: &Sandbox,
+    ) -> Option<Vec<SimpleCommand>> {
         if pipeline.commands.len() < 2 {
-            return false;
+            return None;
         }
-        pipeline.commands.iter().all(|command| {
-            if !command.assignments.is_empty()
-                || !command.redirects.is_empty()
-                || command.argv.is_empty()
-                || !command.argv.iter().all(|word| is_literal_native_word(word))
-            {
-                return false;
+        let mut expanded = Vec::with_capacity(pipeline.commands.len());
+        for command in &pipeline.commands {
+            if !command.assignments.is_empty() || !command.redirects.is_empty() {
+                return None;
+            }
+            let command = self.expand_command(command, session, sandbox).ok()?;
+            if command.argv.is_empty() {
+                return None;
             }
             let name = command.argv[0].as_str();
-            !is_shell_builtin_name(name)
-                && !session.functions.contains_key(name)
-                && self.resolve(name).is_none()
-        })
+            if is_shell_builtin_name(name)
+                || session.functions.contains_key(name)
+                || self.resolve(name).is_some()
+            {
+                return None;
+            }
+            expanded.push(command);
+        }
+        Some(expanded)
     }
 
     fn exec_native_pipeline(
         &self,
-        pipeline: &Pipeline,
+        commands: &[SimpleCommand],
         stdin: &[u8],
         session: &mut Session,
         sandbox: &Sandbox,
     ) -> Result<CommandOutput, ShellError> {
         use std::io::Write;
 
-        let last = pipeline.commands.len() - 1;
-        let mut children: Vec<Child> = Vec::with_capacity(pipeline.commands.len());
+        let last = commands.len() - 1;
+        let mut children: Vec<Child> = Vec::with_capacity(commands.len());
         let mut previous: Option<ChildStdout> = None;
-        for (index, command) in pipeline.commands.iter().enumerate() {
-            let expanded = self.expand_command(command, session, sandbox)?;
-            let mut command = self.native_command(&expanded.argv, sandbox, &session.exports);
+        for (index, command) in commands.iter().enumerate() {
+            let mut command = self.native_command(&command.argv, sandbox, &session.exports);
             command.stdin(if index == 0 {
                 Stdio::piped()
             } else {
@@ -716,7 +726,7 @@ impl Registry {
             });
             let mut child = command
                 .spawn()
-                .map_err(|err| ShellError::Expansion(format!("{}: {err}", expanded.argv[0])))?;
+                .map_err(|err| ShellError::Expansion(format!("{}: {err}", commands[index].argv[0])))?;
             #[cfg(windows)]
             if let Some(job) = &self.job {
                 job.assign(&child);
@@ -814,8 +824,8 @@ impl Registry {
             .sandbox
             .with_cwd(&session.cwd)
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
-        if self.can_stream_native(pipeline, session) {
-            return self.exec_native_pipeline(pipeline, stdin, session, &sandbox);
+        if let Some(commands) = self.streamable_native(pipeline, session, &sandbox) {
+            return self.exec_native_pipeline(&commands, stdin, session, &sandbox);
         }
         let mut input = stdin.to_vec();
         let mut stderr = Vec::new();
@@ -1751,16 +1761,6 @@ fn is_shell_builtin_name(name: &str) -> bool {
     )
 }
 
-fn is_literal_native_word(word: &str) -> bool {
-    !word.is_empty()
-        && word.chars().all(|ch| {
-            ch.is_ascii_alphanumeric()
-                || matches!(
-                    ch,
-                    '_' | '-' | '.' | '/' | ':' | '%' | '+' | '=' | '@' | ','
-                )
-        })
-}
 fn set_shell_var(vars: &mut Vars, name: &str, value: &str) {
     if value.starts_with('(') && value.ends_with(')') {
         let items: Vec<&str> = value[1..value.len() - 1].split_whitespace().collect();
