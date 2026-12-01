@@ -419,6 +419,21 @@ fn expand_dollar(
                 }
             }
 
+            if let Some((base, index)) = content.split_once('[') {
+                if let Some(index) = index.strip_suffix(']') {
+                    if let Some(back) = index.strip_prefix('-') {
+                        if let Ok(back) = back.parse::<usize>() {
+                            let count = lookup(vars, &format!("{base}[#]"))?
+                                .parse::<usize>()
+                                .unwrap_or(0);
+                            let position = count.saturating_sub(back);
+                            out.push_str(lookup(vars, &format!("{base}[{position}]"))?);
+                            return Ok(i);
+                        }
+                    }
+                }
+            }
+
             if let Some((name, range)) = content.split_once(':') {
                 let valid_name = !name.is_empty()
                     && name

@@ -50,5 +50,10 @@ fn array_literal_and_expansions() {
         .expect("substring");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "bc:cdef\n");
 
+    let output = registry
+        .run_line("a=(one two three); echo \"${a[-1]}\"", &[])
+        .expect("negative index");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "three\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
