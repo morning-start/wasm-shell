@@ -1007,6 +1007,8 @@ impl Registry {
                 self.type_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("shift") {
                 shift_builtin(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("command") {
+                self.command_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
@@ -1713,26 +1715,74 @@ impl Registry {
     }
 
     fn type_builtin(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        let short = args.first().map(String::as_str) == Some("-t");
         let mut stdout = String::new();
         let mut stderr = Vec::new();
         let mut status = 0;
-        for name in args {
-            if is_shell_builtin_name(name) {
-                stdout.push_str(&format!("{name} is a shell builtin\n"));
+        for name in args.iter().filter(|arg| arg.as_str() != "-t") {
+            let kind = if is_shell_builtin_name(name) {
+                Some("builtin")
             } else if session.functions.contains_key(name) {
-                stdout.push_str(&format!("{name} is a function\n"));
-            } else if let Some(path) = self.resolve(name) {
-                stdout.push_str(&format!("{name} is {}\n", path.display()));
-            } else if let Some((path, _)) = Self::resolve_native(name) {
-                stdout.push_str(&format!("{name} is {}\n", path.display()));
+                Some("function")
+            } else if self.resolve(name).is_some() || Self::resolve_native(name).is_some() {
+                Some("file")
             } else {
-                stderr.extend_from_slice(format!("type: {name}: not found\n").as_bytes());
-                status = 1;
+                None
+            };
+            match kind {
+                Some(kind) if short => stdout.push_str(&format!("{kind}\n")),
+                Some(kind) => {
+                    let detail = if kind == "file" {
+                        self.resolve(name)
+                            .map(|path| path.display().to_string())
+                            .or_else(|| Self::resolve_native(name).map(|(path, _)| path.display().to_string()))
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    if detail.is_empty() {
+                        stdout.push_str(&format!("{name} is a {kind}\n"));
+                    } else {
+                        stdout.push_str(&format!("{name} is {detail}\n"));
+                    }
+                }
+                None => {
+                    stderr.extend_from_slice(format!("type: {name}: not found\n").as_bytes());
+                    status = 1;
+                }
             }
         }
         CommandOutput {
             stdout: stdout.into_bytes(),
             stderr,
+            exit_code: status,
+        }
+    }
+
+    fn command_builtin(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        if args.first().map(String::as_str) != Some("-v") {
+            return CommandOutput {
+                stdout: Vec::new(),
+                stderr: b"command: only -v is supported\n".to_vec(),
+                exit_code: 2,
+            };
+        }
+        let mut stdout = String::new();
+        let mut status = 0;
+        for name in &args[1..] {
+            if is_shell_builtin_name(name) || session.functions.contains_key(name) {
+                stdout.push_str(&format!("{name}\n"));
+            } else if let Some(path) = self.resolve(name) {
+                stdout.push_str(&format!("{}\n", path.display()));
+            } else if let Some((path, _)) = Self::resolve_native(name) {
+                stdout.push_str(&format!("{}\n", path.display()));
+            } else {
+                status = 1;
+            }
+        }
+        CommandOutput {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
             exit_code: status,
         }
     }
