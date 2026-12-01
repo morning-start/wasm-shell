@@ -1695,12 +1695,25 @@ impl Registry {
             .first()
             .and_then(|arg| arg.strip_prefix('%'))
             .and_then(|id| id.parse().ok());
+        let wanted_pid: Option<u32> = args.first().and_then(|arg| {
+            if arg.starts_with('%') {
+                None
+            } else {
+                arg.parse().ok()
+            }
+        });
         let mut last_status = 0;
         let mut stdout = String::new();
         let mut found = false;
         let mut index = 0;
         while index < session.jobs.len() {
-            let matches = wanted.map(|id| session.jobs[index].id == id).unwrap_or(true);
+            let matches = if let Some(id) = wanted {
+                session.jobs[index].id == id
+            } else if let Some(pid) = wanted_pid {
+                session.jobs[index].child.id() == pid
+            } else {
+                true
+            };
             if !matches {
                 index += 1;
                 continue;
@@ -1717,7 +1730,7 @@ impl Registry {
                     stdout.push_str(&format!("wait: {}: {err}\n", job.id));
                 }
             }
-            if wanted.is_some() {
+            if wanted.is_some() || wanted_pid.is_some() {
                 break;
             }
         }
@@ -1726,6 +1739,15 @@ impl Registry {
                 return CommandOutput {
                     stdout: Vec::new(),
                     stderr: format!("wait: %{id}: no such job\n").into_bytes(),
+                    exit_code: 127,
+                };
+            }
+        }
+        if let Some(pid) = wanted_pid {
+            if !found {
+                return CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("wait: {pid}: not a child of this shell\n").into_bytes(),
                     exit_code: 127,
                 };
             }

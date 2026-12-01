@@ -55,6 +55,12 @@ fn background_job_is_listed_and_waited() {
     assert!(String::from_utf8_lossy(&output.stdout).is_empty());
 
     let output = registry
+        .run_line_in_session(&format!("wait {pid}"), &[], &mut session)
+        .expect("wait pid");
+    assert_eq!(output.exit_code, 0);
+    assert!(session.jobs.is_empty());
+
+    let output = registry
         .run_line_in_session("wait", &[], &mut session)
         .expect("wait");
     assert_eq!(output.exit_code, 0);
