@@ -1171,7 +1171,7 @@ impl Registry {
                         session,
                         &sandbox,
                         Some(input),
-                        Some(output),
+                        output,
                         None,
                     )?;
                     session.last_status = code;
@@ -1199,7 +1199,7 @@ impl Registry {
         pipeline: &Pipeline,
         session: &Session,
         sandbox: &Sandbox,
-    ) -> Option<(Vec<SimpleCommand>, File, File)> {
+    ) -> Option<(Vec<SimpleCommand>, File, Option<File>)> {
         if pipeline.commands.is_empty() {
             return None;
         }
@@ -1210,7 +1210,7 @@ impl Registry {
             }
         }
         let redirects = &pipeline.commands[last].redirects;
-        if redirects.len() != 2 {
+        if redirects.len() != 1 && redirects.len() != 2 {
             return None;
         }
         let read = redirects
@@ -1218,11 +1218,17 @@ impl Registry {
             .find(|redirect| redirect.fd == 0 && redirect.op == RedirectOp::Read)?;
         let write = redirects.iter().find(|redirect| {
             redirect.fd == 1 && matches!(redirect.op, RedirectOp::Write | RedirectOp::Append)
-        })?;
+        });
         let input_path = sandbox.resolve_host(&read.target, false).ok()?;
-        let output_path = sandbox.resolve_host(&write.target, true).ok()?;
         let input = File::open(input_path).ok()?;
-        let output = open_output(&output_path, write.op == RedirectOp::Append).ok()?;
+        let output = match write {
+            Some(write) => {
+                let output_path = sandbox.resolve_host(&write.target, true).ok()?;
+                Some(open_output(&output_path, write.op == RedirectOp::Append).ok()?)
+            }
+            None if redirects.len() == 1 => None,
+            None => return None,
+        };
         let mut expanded = Vec::with_capacity(pipeline.commands.len());
         for command in &pipeline.commands {
             let command = self.expand_command(command, session, sandbox).ok()?;

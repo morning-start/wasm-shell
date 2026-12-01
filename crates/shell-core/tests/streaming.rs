@@ -55,5 +55,10 @@ fn streamed_native_redirect_writes_file() {
     assert!(text.contains("hi"), "{text}");
     assert!(!text.contains("bye"), "{text}");
 
+    let code = registry
+        .run_line_streaming("cmd /C findstr hi < input.txt", &[], &mut session)
+        .expect("run");
+    assert_eq!(code, 0);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
