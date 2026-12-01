@@ -489,7 +489,7 @@ impl Registry {
         sandbox: &Sandbox,
         env: &BTreeMap<String, String>,
     ) -> Result<CommandOutput, ShellError> {
-        use std::io::{Read, Write};
+        use std::io::Write;
 
         if crate::interrupt::take() {
             return Ok(CommandOutput {
@@ -531,44 +531,14 @@ impl Registry {
             pipe.write_all(stdin)
                 .map_err(|err| ShellError::Expansion(format!("{name}: writing stdin: {err}")))?;
         }
-        let mut stdout = child.stdout.take().expect("stdout pipe");
-        let mut stderr = child.stderr.take().expect("stderr pipe");
-        let stdout_thread = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = stdout.read_to_end(&mut bytes);
-            bytes
-        });
-        let stderr_thread = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = stderr.read_to_end(&mut bytes);
-            bytes
-        });
-        let mut interrupted = false;
-        let status = loop {
-            if crate::interrupt::take() {
-                interrupted = true;
-                let _ = child.kill();
-                break child
-                    .wait()
-                    .map_err(|err| ShellError::Expansion(format!("{name}: waiting: {err}")))?;
-            }
-            if let Some(status) = child
-                .try_wait()
-                .map_err(|err| ShellError::Expansion(format!("{name}: waiting: {err}")))?
-            {
-                break status;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        let mut stdout = stdout_thread.join().unwrap_or_default();
-        let mut stderr = stderr_thread.join().unwrap_or_default();
+        let (status, stdout, mut stderr, interrupted) = wait_native(child, name)?;
         let mut exit_code = status.code().unwrap_or(1).max(0) as u32;
         if interrupted {
             exit_code = 130;
             stderr.extend_from_slice(b"interrupted\n");
         }
         Ok(CommandOutput {
-            stdout: std::mem::take(&mut stdout),
+            stdout,
             stderr,
             exit_code,
         })
@@ -741,16 +711,22 @@ impl Registry {
             let _ = pipe.write_all(stdin);
         }
         let last_child = children.pop().expect("pipeline");
-        let output = last_child
-            .wait_with_output()
-            .map_err(|err| ShellError::Expansion(format!("waiting for pipeline: {err}")))?;
+        let (status, stdout, mut stderr, interrupted) = wait_native(last_child, "pipeline")?;
         for mut child in children {
+            if interrupted {
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
+        let mut exit_code = status.code().unwrap_or(1).max(0) as u32;
+        if interrupted {
+            exit_code = 130;
+            stderr.extend_from_slice(b"interrupted\n");
+        }
         Ok(CommandOutput {
-            stdout: output.stdout,
-            stderr: output.stderr,
-            exit_code: output.status.code().unwrap_or(1).max(0) as u32,
+            stdout,
+            stderr,
+            exit_code,
         })
     }
 
@@ -1759,6 +1735,49 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "hash"
             | "umask"
     )
+}
+
+fn wait_native(
+    mut child: Child,
+    label: &str,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>, bool), ShellError> {
+    use std::io::Read;
+
+    let mut stdout = child.stdout.take().expect("stdout pipe");
+    let mut stderr = child.stderr.take().expect("stderr pipe");
+    let stdout_thread = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes);
+        bytes
+    });
+    let mut interrupted = false;
+    let status = loop {
+        if crate::interrupt::take() {
+            interrupted = true;
+            let _ = child.kill();
+            break child
+                .wait()
+                .map_err(|err| ShellError::Expansion(format!("{label}: waiting: {err}")))?;
+        }
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|err| ShellError::Expansion(format!("{label}: waiting: {err}")))?
+        {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    Ok((
+        status,
+        stdout_thread.join().unwrap_or_default(),
+        stderr_thread.join().unwrap_or_default(),
+        interrupted,
+    ))
 }
 
 fn set_shell_var(vars: &mut Vars, name: &str, value: &str) {
