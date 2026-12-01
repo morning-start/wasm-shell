@@ -90,6 +90,7 @@ pub struct Session {
     pub next_job_id: u32,
     pub traps: BTreeMap<String, String>,
     pub exit_trap_ran: bool,
+    pub err_trap_running: bool,
 }
 
 pub struct Job {
@@ -117,6 +118,7 @@ impl Session {
             next_job_id: 1,
             traps: BTreeMap::new(),
             exit_trap_ran: false,
+            err_trap_running: false,
         }
     }
 }
@@ -1191,7 +1193,25 @@ impl Registry {
                     continue;
                 }
                 match self.exec_command(&item.command, stdin, session) {
-                    Ok(output) => {
+                    Ok(mut output) => {
+                        if output.exit_code != 0
+                            && !conditional
+                            && item.op == ListOp::Sequence
+                            && !session.err_trap_running
+                        {
+                            if let Some(command) = session.traps.get("ERR").cloned() {
+                                session.err_trap_running = true;
+                                if let Ok(items) = parse::parse_line(&command) {
+                                    if let Ok(trap_output) =
+                                        self.exec_items(&items, &[], session)
+                                    {
+                                        output.stdout.extend_from_slice(&trap_output.stdout);
+                                        output.stderr.extend_from_slice(&trap_output.stderr);
+                                    }
+                                }
+                                session.err_trap_running = false;
+                            }
+                        }
                         stdout.extend_from_slice(&output.stdout);
                         stderr.extend_from_slice(&output.stderr);
                         exit_code = output.exit_code;
