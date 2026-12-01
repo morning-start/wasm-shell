@@ -30,6 +30,9 @@ struct Cli {
     allow: Vec<Mount>,
     env: Vec<(String, String)>,
     sandbox: bool,
+    job_memory_mb: Option<u64>,
+    job_processes: Option<u32>,
+    job_cpu_percent: Option<u32>,
     mode: Mode,
 }
 
@@ -51,6 +54,9 @@ fn parse_args() -> Result<Cli> {
     let mut allow: Vec<Mount> = Vec::new();
     let mut env: Vec<(String, String)> = Vec::new();
     let mut sandbox = false;
+    let mut job_memory_mb = None;
+    let mut job_processes = None;
+    let mut job_cpu_percent = None;
     let mut mode = None;
 
     while let Some(arg) = argv.next() {
@@ -85,6 +91,30 @@ fn parse_args() -> Result<Cli> {
             }
             "--write" => root_writable = true,
             "--sandbox" => sandbox = true,
+            "--job-memory-mb" => {
+                job_memory_mb = Some(
+                    argv.next()
+                        .context("--job-memory-mb requires a number")?
+                        .parse()
+                        .context("--job-memory-mb must be a number")?,
+                );
+            }
+            "--job-processes" => {
+                job_processes = Some(
+                    argv.next()
+                        .context("--job-processes requires a number")?
+                        .parse()
+                        .context("--job-processes must be a number")?,
+                );
+            }
+            "--job-cpu-percent" => {
+                job_cpu_percent = Some(
+                    argv.next()
+                        .context("--job-cpu-percent requires a number")?
+                        .parse()
+                        .context("--job-cpu-percent must be a number")?,
+                );
+            }
             "--allow-dir" => {
                 let spec = argv.next().context("--allow-dir requires a spec")?;
                 allow.push(parse_allow_dir(&spec)?);
@@ -122,6 +152,9 @@ fn parse_args() -> Result<Cli> {
         allow,
         env,
         sandbox,
+        job_memory_mb,
+        job_processes,
+        job_cpu_percent,
         mode,
     })
 }
@@ -149,6 +182,11 @@ fn run(cli: Cli) -> Result<u8> {
     }
     let sandbox = Sandbox::new(mounts)?;
     let vars = Vars::from_pairs(cli.env.iter().cloned());
+    let job_limits = (
+        cli.job_memory_mb,
+        cli.job_processes,
+        cli.job_cpu_percent,
+    );
 
     match cli.mode {
         Mode::Component { path, args } => {
@@ -164,7 +202,10 @@ fn run(cli: Cli) -> Result<u8> {
             for (index, arg) in args.iter().enumerate() {
                 script_vars.set((index + 1).to_string(), arg.clone());
             }
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
+            let registry = configure_job(
+                Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox),
+                job_limits,
+            );
             let mut session = Session::new(&script_vars);
             match registry.run_line_streaming(&source, &[], &mut session) {
                 Ok(code) => Ok(clamp_exit(code)),
@@ -176,7 +217,10 @@ fn run(cli: Cli) -> Result<u8> {
             }
         }
         Mode::Repl => {
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
+            let registry = configure_job(
+                Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox),
+                job_limits,
+            );
             let mut session = Session::new(&vars);
             let mut buffer = String::new();
             let mut commands: Vec<String> = registry.commands().map(str::to_string).collect();
@@ -315,11 +359,39 @@ OPTIONS:\n\
                      mount an extra directory (repeatable; default /<basename>)\n\
   --env <NAME>[=VALUE]\n\
                      expose one variable to $NAME expansion (repeatable)\n\
+  --job-memory-mb <N>
+                     Windows Job Object total memory limit
+  --job-processes <N>
+                     Windows Job Object active-process limit
+  --job-cpu-percent <N>
+                     Windows Job Object CPU hard cap (0-100)
   -l, --list         list registered commands\n\
   -i, --interactive  start the REPL\n\
   -V, --version      print the version\n\
   -h, --help         show this help"
     );
+}
+
+fn configure_job(
+    registry: Registry,
+    limits: (Option<u64>, Option<u32>, Option<u32>),
+) -> Registry {
+    #[cfg(windows)]
+    {
+        if limits.0.is_some() || limits.1.is_some() || limits.2.is_some() {
+            let job_mb = limits.0.unwrap_or(1024);
+            let processes = limits.1.unwrap_or(64);
+            let cpu = limits.2.unwrap_or(50).min(100) * 100;
+            return registry.with_job_limits(
+                job_mb.saturating_mul(1024 * 1024) / 2,
+                job_mb.saturating_mul(1024 * 1024),
+                processes,
+                cpu,
+            );
+        }
+    }
+    let _ = limits;
+    registry
 }
 
 fn parse_allow_dir(spec: &str) -> Result<Mount> {
