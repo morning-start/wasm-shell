@@ -2136,6 +2136,7 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
                             };
                             out.push_str(&text);
                         }
+                        'q' => out.push_str(&shell_quote(&arg)),
                         'b' => {
                             let mut esc = arg.chars();
                             while let Some(ch) = esc.next() {
@@ -2177,6 +2178,19 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
         stderr: Vec::new(),
         exit_code: 0,
     }
+}
+
+fn shell_quote(value: &str) -> String {
+    if value.is_empty() {
+        return "''".to_string();
+    }
+    if value
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || "_-./:".contains(ch))
+    {
+        return value.to_string();
+    }
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 fn apply_printf_spec(value: &str, spec: &str) -> String {
