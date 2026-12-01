@@ -35,5 +35,12 @@ fn streamed_native_redirect_writes_file() {
     assert_eq!(code, 0);
     assert!(dir.join("err.txt").exists());
 
+    let code = registry
+        .run_line_streaming("cmd /C echo both > both.txt 2>&1", &[], &mut session)
+        .expect("run");
+    assert_eq!(code, 0);
+    let text = std::fs::read_to_string(dir.join("both.txt")).expect("both.txt");
+    assert!(text.contains("both"), "{text}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

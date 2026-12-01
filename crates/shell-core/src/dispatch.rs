@@ -1193,26 +1193,44 @@ impl Registry {
                 return None;
             }
             if index == last {
-                if command.redirects.len() != 1 {
+                if command.redirects.len() == 1 || command.redirects.len() == 2 {
+                    let redirect = &command.redirects[0];
+                    if !matches!(redirect.op, RedirectOp::Write | RedirectOp::Append) {
+                        return None;
+                    }
+                    match redirect.fd {
+                        1 => stdout_target = true,
+                        2 => stderr_target = true,
+                        _ => return None,
+                    }
+                } else {
                     return None;
-                }
-                let redirect = &command.redirects[0];
-                if !matches!(redirect.op, RedirectOp::Write | RedirectOp::Append) {
-                    return None;
-                }
-                match redirect.fd {
-                    1 => stdout_target = true,
-                    2 => stderr_target = true,
-                    _ => return None,
                 }
             }
         }
-        let plan = RedirectPlan::build(&pipeline.commands[last].redirects, sandbox).ok()?;
-        let (stdout, stderr) = plan.open_outputs().ok()?;
-        let (stdout, stderr) = if stdout_target {
-            (Some(stdout?), None)
-        } else if stderr_target {
-            (None, Some(stderr?))
+        let redirects = &pipeline.commands[last].redirects;
+        let (stdout, stderr) = if redirects.len() == 1 {
+            let plan = RedirectPlan::build(redirects, sandbox).ok()?;
+            let (stdout, stderr) = plan.open_outputs().ok()?;
+            if stdout_target {
+                (Some(stdout?), None)
+            } else if stderr_target {
+                (None, Some(stderr?))
+            } else {
+                return None;
+            }
+        } else if redirects.len() == 2
+            && redirects[0].fd == 1
+            && matches!(redirects[0].op, RedirectOp::Write | RedirectOp::Append)
+            && redirects[1].fd == 2
+            && redirects[1].op == RedirectOp::Dup
+            && redirects[1].target == "1"
+        {
+            let append = redirects[0].op == RedirectOp::Append;
+            let path = sandbox.resolve_host(&redirects[0].target, true).ok()?;
+            let file = open_output(&path, append).ok()?;
+            let clone = file.try_clone().ok()?;
+            (Some(file), Some(clone))
         } else {
             return None;
         };
