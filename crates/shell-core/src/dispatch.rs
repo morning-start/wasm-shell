@@ -304,6 +304,11 @@ impl Registry {
         self.job.as_ref().and_then(|job| job.limits())
     }
 
+    #[cfg(windows)]
+    pub fn job_cpu_rate(&self) -> Option<u32> {
+        self.job.as_ref().and_then(|job| job.cpu_rate())
+    }
+
     pub fn commands(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
     }

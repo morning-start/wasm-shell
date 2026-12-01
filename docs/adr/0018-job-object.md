@@ -8,7 +8,7 @@
 
 - 每个 `Registry` 创建一个 Windows Job Object；
 - 设置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`、`JOB_OBJECT_LIMIT_ACTIVE_PROCESS`、`JOB_OBJECT_LIMIT_PROCESS_MEMORY`、`JOB_OBJECT_LIMIT_JOB_MEMORY`；
-- 限制：单进程 512 MiB、Job 总内存 1 GiB、最多 64 个活跃进程；
+- 限制：单进程 512 MiB、Job 总内存 1 GiB、最多 64 个活跃进程、CPU 硬上限 50%；
 - 所有原生命令 child（前台、后台、原生 pipeline 各阶段）spawn 后立即 `AssignProcessToJobObject`；
 - `Registry` drop 时关闭 job handle，未退出的 child 被终止。
 
@@ -18,7 +18,7 @@
 
 ## 限制
 
-- 没有 CPU 速率限制；
+- CPU 限额是硬编码 50%，尚未可配置；
 - 内存/进程数上限是硬编码常量，尚未可配置；
 - 没有受限令牌/AppContainer；
 - 嵌套 Job 依赖 Windows 8+；

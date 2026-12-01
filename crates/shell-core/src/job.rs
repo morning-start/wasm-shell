@@ -8,7 +8,9 @@ use std::process::Child;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectCpuRateControlInformation, QueryInformationJobObject, SetInformationJobObject,
+    JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_CPU_RATE_CONTROL_ENABLE, JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
     JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_JOB_MEMORY,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
 };
@@ -16,6 +18,8 @@ use windows_sys::Win32::System::JobObjects::{
 const PROCESS_MEMORY_LIMIT: u64 = 512 * 1024 * 1024;
 const JOB_MEMORY_LIMIT: u64 = 1024 * 1024 * 1024;
 const ACTIVE_PROCESS_LIMIT: u32 = 64;
+/// 50% of one CPU, expressed in hundredths of a percent.
+const CPU_RATE_LIMIT: u32 = 5_000;
 
 pub struct JobObject {
     handle: HANDLE,
@@ -46,6 +50,15 @@ impl JobObject {
                 CloseHandle(handle);
                 return None;
             }
+            let mut cpu: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
+            cpu.ControlFlags = JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+            cpu.Anonymous.CpuRate = CPU_RATE_LIMIT;
+            let _ = SetInformationJobObject(
+                handle,
+                JobObjectCpuRateControlInformation,
+                &cpu as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+            );
             Some(Self { handle })
         }
     }
@@ -68,6 +81,23 @@ impl JobObject {
                 info.JobMemoryLimit as u64,
                 info.BasicLimitInformation.ActiveProcessLimit,
             ))
+        }
+    }
+
+    pub fn cpu_rate(&self) -> Option<u32> {
+        unsafe {
+            let mut cpu: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION = std::mem::zeroed();
+            let ok = QueryInformationJobObject(
+                self.handle,
+                JobObjectCpuRateControlInformation,
+                &mut cpu as *mut _ as *mut _,
+                std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            );
+            if ok == 0 {
+                return None;
+            }
+            Some(cpu.Anonymous.CpuRate)
         }
     }
 
