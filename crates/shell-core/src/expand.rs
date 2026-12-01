@@ -723,10 +723,47 @@ fn glob_match(pattern: &str, text: &str) -> bool {
             None => text.is_empty(),
             Some('*') => go(&pattern[1..], text) || (!text.is_empty() && go(pattern, &text[1..])),
             Some('?') => !text.is_empty() && go(&pattern[1..], &text[1..]),
+            Some('[') => {
+                let Some(close) = pattern[1..].iter().position(|ch| *ch == ']') else {
+                    return text.first() == Some(&'[') && go(&pattern[1..], &text[1..]);
+                };
+                let class = &pattern[1..=close];
+                let rest = &pattern[close + 2..];
+                let Some(ch) = text.first().copied() else {
+                    return false;
+                };
+                if !class_match(class, ch) {
+                    return false;
+                }
+                go(rest, &text[1..])
+            }
             Some(ch) => text.first() == Some(ch) && go(&pattern[1..], &text[1..]),
         }
     }
     go(&pattern, &text)
+}
+
+fn class_match(class: &[char], ch: char) -> bool {
+    let (negated, class) = match class.first() {
+        Some('!') | Some('^') => (true, &class[1..]),
+        _ => (false, class),
+    };
+    let mut matched = false;
+    let mut index = 0;
+    while index < class.len() {
+        if index + 2 < class.len() && class[index + 1] == '-' {
+            if class[index] <= ch && ch <= class[index + 2] {
+                matched = true;
+            }
+            index += 3;
+        } else {
+            if class[index] == ch {
+                matched = true;
+            }
+            index += 1;
+        }
+    }
+    matched != negated
 }
 
 fn eval_arithmetic(expr: &str, vars: &Vars) -> Result<i64, ExpandError> {
