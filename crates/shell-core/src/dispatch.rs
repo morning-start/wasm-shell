@@ -1077,7 +1077,7 @@ impl Registry {
             }
 
             let output = if expanded.argv.first().map(String::as_str) == Some("printf") {
-                printf_builtin(&expanded.argv)
+                printf_builtin(&expanded.argv, session)
             } else if expanded.argv.first().map(String::as_str) == Some("trap") {
                 trap_builtin(&expanded.argv, session)
             } else if expanded.argv.first().map(String::as_str) == Some("jobs") {
@@ -2469,15 +2469,28 @@ fn set_shell_var(vars: &mut Vars, name: &str, value: &str) {
     }
 }
 
-fn printf_builtin(argv: &[String]) -> CommandOutput {
-    let Some(format) = argv.get(1) else {
+fn printf_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
+    let mut index = 1;
+    let mut target: Option<&str> = None;
+    if argv.get(1).map(String::as_str) == Some("-v") {
+        let Some(name) = argv.get(2) else {
+            return CommandOutput {
+                stdout: Vec::new(),
+                stderr: b"printf: -v requires a variable name\n".to_vec(),
+                exit_code: 2,
+            };
+        };
+        target = Some(name);
+        index = 3;
+    }
+    let Some(format) = argv.get(index) else {
         return CommandOutput {
             stdout: Vec::new(),
             stderr: b"printf: usage: printf format [arguments]\n".to_vec(),
             exit_code: 2,
         };
     };
-    let args = &argv[2..];
+    let args = &argv[index + 1..];
     let mut out = String::new();
     let mut arg_index = 0;
     loop {
@@ -2589,6 +2602,14 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
         if !consumed || arg_index >= args.len() {
             break;
         }
+    }
+    if let Some(name) = target {
+        session.vars.set(name.to_string(), out);
+        return CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        };
     }
     CommandOutput {
         stdout: out.into_bytes(),
