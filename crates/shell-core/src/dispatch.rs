@@ -86,6 +86,15 @@ pub struct Session {
     pub return_requested: Option<u32>,
     pub pipefail: bool,
     pub exports: BTreeMap<String, String>,
+    pub jobs: Vec<Job>,
+    pub next_job_id: u32,
+}
+
+pub struct Job {
+    pub id: u32,
+    pub command: String,
+    pub child: Child,
+    pub done: bool,
 }
 
 impl Session {
@@ -102,6 +111,8 @@ impl Session {
             return_requested: None,
             pipefail: false,
             exports: BTreeMap::new(),
+            jobs: Vec::new(),
+            next_job_id: 1,
         }
     }
 }
@@ -909,7 +920,11 @@ impl Registry {
                 continue;
             }
 
-            let output = if expanded.argv.first().map(String::as_str) == Some("[[") {
+            let output = if expanded.argv.first().map(String::as_str) == Some("jobs") {
+                self.list_jobs(session)
+            } else if expanded.argv.first().map(String::as_str) == Some("wait") {
+                self.wait_jobs(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
                     return Ok(CommandOutput {
@@ -1059,6 +1074,15 @@ impl Registry {
 
         for (index, item) in items.iter().enumerate() {
             if should_run {
+                if item.op == ListOp::Background {
+                    let output = self.exec_background(&item.command, session)?;
+                    stdout.extend_from_slice(&output.stdout);
+                    stderr.extend_from_slice(&output.stderr);
+                    exit_code = output.exit_code;
+                    session.last_status = output.exit_code;
+                    should_run = true;
+                    continue;
+                }
                 match self.exec_command(&item.command, stdin, session) {
                     Ok(output) => {
                         stdout.extend_from_slice(&output.stdout);
@@ -1091,7 +1115,7 @@ impl Registry {
             }
 
             should_run = match item.op {
-                ListOp::Sequence => true,
+                ListOp::Sequence | ListOp::Background => true,
                 ListOp::And => session.last_status == 0,
                 ListOp::Or => session.last_status != 0,
             };
@@ -1102,6 +1126,144 @@ impl Registry {
             stderr,
             exit_code,
         })
+    }
+
+    fn exec_background(
+        &self,
+        command: &Command,
+        session: &mut Session,
+    ) -> Result<CommandOutput, ShellError> {
+        let Command::Simple(pipeline) = command else {
+            return Ok(CommandOutput {
+                stdout: Vec::new(),
+                stderr: b"background: only simple commands are supported\n".to_vec(),
+                exit_code: 2,
+            });
+        };
+        if pipeline.commands.len() != 1 || !pipeline.commands[0].redirects.is_empty() {
+            return Ok(CommandOutput {
+                stdout: Vec::new(),
+                stderr: b"background: pipelines/redirects are not supported yet\n".to_vec(),
+                exit_code: 2,
+            });
+        }
+        let sandbox = self
+            .sandbox
+            .with_cwd(&session.cwd)
+            .map_err(|err| ShellError::Redirect(err.to_string()))?;
+        let expanded = self.expand_command(&pipeline.commands[0], session, &sandbox)?;
+        if expanded.argv.is_empty() {
+            return Ok(CommandOutput {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                exit_code: 0,
+            });
+        }
+        let name = expanded.argv[0].as_str();
+        if is_shell_builtin_name(name)
+            || session.functions.contains_key(name)
+            || self.resolve(name).is_some()
+        {
+            return Ok(CommandOutput {
+                stdout: Vec::new(),
+                stderr: format!("background: {name}: only native commands are supported\n")
+                    .into_bytes(),
+                exit_code: 2,
+            });
+        }
+        let mut command = self.native_command(&expanded.argv, &sandbox, &session.exports);
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        let child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("{name}: {err}\n").into_bytes(),
+                    exit_code: 127,
+                })
+            }
+        };
+        let id = session.next_job_id;
+        session.next_job_id += 1;
+        session.jobs.push(Job {
+            id,
+            command: expanded.argv.join(" "),
+            child,
+            done: false,
+        });
+        Ok(CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        })
+    }
+
+    fn list_jobs(&self, session: &mut Session) -> CommandOutput {
+        let mut stdout = String::new();
+        for job in &mut session.jobs {
+            if !job.done {
+                if let Ok(Some(_)) = job.child.try_wait() {
+                    job.done = true;
+                }
+            }
+            let status = if job.done { "Done" } else { "Running" };
+            stdout.push_str(&format!("[{}] {status}\t{}\n", job.id, job.command));
+        }
+        CommandOutput {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        }
+    }
+
+    fn wait_jobs(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        let wanted: Option<u32> = args
+            .first()
+            .and_then(|arg| arg.strip_prefix('%'))
+            .and_then(|id| id.parse().ok());
+        let mut last_status = 0;
+        let mut stdout = String::new();
+        let mut found = false;
+        let mut index = 0;
+        while index < session.jobs.len() {
+            let matches = wanted.map(|id| session.jobs[index].id == id).unwrap_or(true);
+            if !matches {
+                index += 1;
+                continue;
+            }
+            found = true;
+            let mut job = session.jobs.remove(index);
+            match job.child.wait() {
+                Ok(status) => {
+                    last_status = status.code().unwrap_or(1).max(0) as u32;
+                    stdout.push_str(&format!("[{}] Done\t{}\n", job.id, job.command));
+                }
+                Err(err) => {
+                    last_status = 1;
+                    stdout.push_str(&format!("wait: {}: {err}\n", job.id));
+                }
+            }
+            if wanted.is_some() {
+                break;
+            }
+        }
+        if let Some(id) = wanted {
+            if !found {
+                return CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("wait: %{id}: no such job\n").into_bytes(),
+                    exit_code: 127,
+                };
+            }
+        }
+        CommandOutput {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            exit_code: last_status,
+        }
     }
 
     fn exec_command(
@@ -1439,6 +1601,8 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "source"
             | "."
             | "trap"
+            | "jobs"
+            | "wait"
             | "break"
             | "continue"
             | "return"

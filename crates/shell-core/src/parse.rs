@@ -50,6 +50,7 @@ pub enum ListOp {
     Sequence,
     And,
     Or,
+    Background,
 }
 
 /// A command: either a simple pipeline or a compound statement.
@@ -164,9 +165,7 @@ fn collect_item(
         Some(ListOperator::And) => ListOp::And,
         Some(ListOperator::Or) => ListOp::Or,
         Some(ListOperator::Semi) | None => ListOp::Sequence,
-        Some(ListOperator::Background) => {
-            return Err(ParseError::Unsupported("background '&'".into()))
-        }
+        Some(ListOperator::Background) => ListOp::Background,
     };
     out.push(ListItem {
         command: command_node(node)?,
@@ -693,11 +692,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_background() {
-        assert!(matches!(
-            parse_line("echo a & echo b"),
-            Err(ParseError::Unsupported(_))
-        ));
+    fn accepts_background() {
+        let items = parse_line("echo a & echo b").expect("parses");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].op, ListOp::Background);
     }
 
     #[test]
