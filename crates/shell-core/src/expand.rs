@@ -837,7 +837,43 @@ impl ArithParser<'_> {
     }
 
     fn expression(&mut self) -> Result<i64, ExpandError> {
-        self.bit_or()
+        self.equality()
+    }
+
+    fn equality(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.relational()?;
+        loop {
+            if self.peek() == Some('=') && self.chars.get(self.pos + 1) == Some(&'=') {
+                self.pos += 2;
+                value = i64::from(value == self.relational()?);
+            } else if self.peek() == Some('!') && self.chars.get(self.pos + 1) == Some(&'=') {
+                self.pos += 2;
+                value = i64::from(value != self.relational()?);
+            } else {
+                return Ok(value);
+            }
+        }
+    }
+
+    fn relational(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.bit_or()?;
+        loop {
+            if self.peek() == Some('<') && self.chars.get(self.pos + 1) == Some(&'=') {
+                self.pos += 2;
+                value = i64::from(value <= self.bit_or()?);
+            } else if self.peek() == Some('>') && self.chars.get(self.pos + 1) == Some(&'=') {
+                self.pos += 2;
+                value = i64::from(value >= self.bit_or()?);
+            } else if self.peek() == Some('<') && self.chars.get(self.pos + 1) != Some(&'<') {
+                self.pos += 1;
+                value = i64::from(value < self.bit_or()?);
+            } else if self.peek() == Some('>') && self.chars.get(self.pos + 1) != Some(&'>') {
+                self.pos += 1;
+                value = i64::from(value > self.bit_or()?);
+            } else {
+                return Ok(value);
+            }
+        }
     }
 
     fn bit_or(&mut self) -> Result<i64, ExpandError> {

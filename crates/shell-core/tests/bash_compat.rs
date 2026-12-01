@@ -44,6 +44,11 @@ fn arithmetic_expansion() {
     let output = registry.run_line("echo $((2 ** 3 ** 2))", &[]).expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "512\n");
 
+    let output = registry
+        .run_line("echo $((2 < 3)) $((3 >= 3)) $((2 == 2)) $((3 != 3))", &[])
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1 1 1 0\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
