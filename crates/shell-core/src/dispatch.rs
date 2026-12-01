@@ -1973,6 +1973,7 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
                     let arg = args.get(arg_index).cloned().unwrap_or_default();
                     arg_index += 1;
                     let start = out.len();
+                    let mut float = false;
                     match conv {
                         's' => out.push_str(&arg),
                         'c' => out.extend(arg.chars().take(1)),
@@ -1996,6 +1997,20 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
                             let value = arg.parse::<u64>().unwrap_or(0);
                             out.push_str(&format!("{value:o}"));
                         }
+                        'f' | 'e' | 'E' => {
+                            float = true;
+                            let value = arg.parse::<f64>().unwrap_or(0.0);
+                            let precision = spec
+                                .split_once('.')
+                                .and_then(|(_, precision)| precision.parse::<usize>().ok())
+                                .unwrap_or(6);
+                            let text = match conv {
+                                'e' => format!("{value:.precision$e}"),
+                                'E' => format!("{value:.precision$E}"),
+                                _ => format!("{value:.precision$}"),
+                            };
+                            out.push_str(&text);
+                        }
                         'b' => {
                             let mut esc = arg.chars();
                             while let Some(ch) = esc.next() {
@@ -2018,7 +2033,12 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
                         }
                     }
                     let value = out.split_off(start);
-                    out.push_str(&apply_printf_spec(&value, &spec));
+                    let width_spec = if float {
+                        spec.split_once('.').map(|(width, _)| width).unwrap_or(&spec)
+                    } else {
+                        &spec
+                    };
+                    out.push_str(&apply_printf_spec(&value, width_spec));
                 }
                 other => out.push(other),
             }
