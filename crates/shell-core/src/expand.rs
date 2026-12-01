@@ -837,7 +837,27 @@ impl ArithParser<'_> {
     }
 
     fn expression(&mut self) -> Result<i64, ExpandError> {
-        self.equality()
+        self.logical_or()
+    }
+
+    fn logical_or(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.logical_and()?;
+        while self.peek() == Some('|') && self.chars.get(self.pos + 1) == Some(&'|') {
+            self.pos += 2;
+            let right = self.logical_and()?;
+            value = i64::from(value != 0 || right != 0);
+        }
+        Ok(value)
+    }
+
+    fn logical_and(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.equality()?;
+        while self.peek() == Some('&') && self.chars.get(self.pos + 1) == Some(&'&') {
+            self.pos += 2;
+            let right = self.equality()?;
+            value = i64::from(value != 0 && right != 0);
+        }
+        Ok(value)
     }
 
     fn equality(&mut self) -> Result<i64, ExpandError> {
