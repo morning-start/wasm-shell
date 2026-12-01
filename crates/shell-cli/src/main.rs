@@ -194,7 +194,12 @@ fn run(cli: Cli) -> Result<u8> {
             let mut editor: Editor<ShellHelper, rustyline::history::DefaultHistory> =
                 Editor::new()?;
             let cwd = registry.sandbox().cwd_mount().host.clone();
-            editor.set_helper(Some(ShellHelper { commands, cwd }));
+            let variables = session.vars.names().map(str::to_string).collect();
+            editor.set_helper(Some(ShellHelper {
+                commands,
+                cwd,
+                variables,
+            }));
             let history = history_path();
             if let Some(path) = &history {
                 let _ = editor.load_history(path);
@@ -239,6 +244,7 @@ fn run(cli: Cli) -> Result<u8> {
                             if let Ok(sandbox) = registry.sandbox().with_cwd(&session.cwd) {
                                 helper.cwd = sandbox.cwd_mount().host.clone();
                             }
+                            helper.variables = session.vars.names().map(str::to_string).collect();
                         }
                         if let Some(code) = session.exit_requested {
                             if let Some(path) = &history {
@@ -388,6 +394,7 @@ mod tests {
 struct ShellHelper {
     commands: Vec<String>,
     cwd: PathBuf,
+    variables: Vec<String>,
 }
 
 impl Completer for ShellHelper {
@@ -399,7 +406,13 @@ impl Completer for ShellHelper {
         pos: usize,
         _ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<String>)> {
-        Ok(complete_line(&self.commands, &self.cwd, line, pos))
+        Ok(complete_line(
+            &self.commands,
+            &self.cwd,
+            &self.variables,
+            line,
+            pos,
+        ))
     }
 }
 
@@ -420,6 +433,7 @@ fn history_path() -> Option<PathBuf> {
 fn complete_line(
     commands: &[String],
     cwd: &std::path::Path,
+    variables: &[String],
     line: &str,
     pos: usize,
 ) -> (usize, Vec<String>) {
@@ -440,7 +454,25 @@ fn complete_line(
     }
 
     let word = &line[start..pos];
-    if word.starts_with('-') || word.contains('$') {
+    if let Some(prefix) = word.strip_prefix("${") {
+        let mut matches: Vec<String> = variables
+            .iter()
+            .filter(|name| name.starts_with(prefix))
+            .map(|name| format!("${{{name}}}"))
+            .collect();
+        matches.sort();
+        return (start, matches);
+    }
+    if let Some(prefix) = word.strip_prefix('$') {
+        let mut matches: Vec<String> = variables
+            .iter()
+            .filter(|name| name.starts_with(prefix))
+            .map(|name| format!("${name}"))
+            .collect();
+        matches.sort();
+        return (start, matches);
+    }
+    if word.starts_with('-') {
         return (start, Vec::new());
     }
     let split = word.rfind(|ch: char| ch == '/' || ch == '\\');
@@ -483,7 +515,7 @@ mod completion_tests {
     #[test]
     fn completes_first_command_word() {
         let commands = vec!["cat".to_string(), "echo".to_string(), "export".to_string()];
-        let (start, matches) = complete_line(&commands, Path::new("."), "e", 1);
+        let (start, matches) = complete_line(&commands, Path::new("."), &[], "e", 1);
         assert_eq!(start, 0);
         assert_eq!(matches, vec!["echo".to_string(), "export".to_string()]);
     }
@@ -497,13 +529,25 @@ mod completion_tests {
         std::fs::write(dir.join("beta.txt"), "x").expect("beta");
 
         let commands = vec!["cat".to_string()];
-        let (start, matches) = complete_line(&commands, &dir, "cat al", 6);
+        let (start, matches) = complete_line(&commands, &dir, &[], "cat al", 6);
         assert_eq!(start, 4);
         assert_eq!(matches, vec!["alpha.txt".to_string()]);
 
-        let (_, matches) = complete_line(&commands, &dir, "cat a", 5);
+        let (_, matches) = complete_line(&commands, &dir, &[], "cat a", 5);
         assert_eq!(matches, vec!["adir/".to_string(), "alpha.txt".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn completes_variables() {
+        let commands = vec!["echo".to_string()];
+        let vars = vec!["FOO".to_string(), "FOBAR".to_string()];
+        let (start, matches) = complete_line(&commands, Path::new("."), &vars, "echo $FO", 8);
+        assert_eq!(start, 5);
+        assert_eq!(matches, vec!["$FOBAR".to_string(), "$FOO".to_string()]);
+
+        let (_, matches) = complete_line(&commands, Path::new("."), &vars, "echo ${FOO", 10);
+        assert_eq!(matches, vec!["${FOO}".to_string()]);
     }
 }
