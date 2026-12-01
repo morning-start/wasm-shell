@@ -119,7 +119,9 @@ impl std::error::Error for ParseError {}
 /// Supports newline/`;`/`&&`/`||` lists; `&`, `|&` and compound commands
 /// are rejected for now.
 pub fn parse_line(line: &str) -> Result<Vec<ListItem>, ParseError> {
-    let line = rewrite_arithmetic_commands(&rewrite_conditionals(&rewrite_pipe_and(line)));
+    let line = rewrite_arithmetic_commands(&rewrite_all_redirects(&rewrite_conditionals(
+        &rewrite_pipe_and(line),
+    )));
     let nodes = rable::parse(&line, false)
         .map_err(|err| ParseError::Syntax(format!("line {}: {}", err.line(), err.message())))?;
 
@@ -741,6 +743,68 @@ mod tests {
 /// Lower basic `[[ ... ]]` expressions to `test ...` before handing the line
 /// to rable. This keeps the conditional AST out of the executor; compound
 /// `&&`/`||` inside `[[ ]]` are not lowered yet.
+fn rewrite_all_redirects(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = quote {
+            out.push(ch);
+            if ch == '\\' && q == '"' && i + 1 < chars.len() {
+                i += 1;
+                out.push(chars[i]);
+            } else if ch == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '&' && chars.get(i + 1) == Some(&'>') {
+            let append = chars.get(i + 2) == Some(&'>');
+            i += if append { 3 } else { 2 };
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+            out.push_str(if append { " >> " } else { " > " });
+            let start = i;
+            let mut target_quote: Option<char> = None;
+            while i < chars.len() {
+                let c = chars[i];
+                if let Some(q) = target_quote {
+                    if c == q {
+                        target_quote = None;
+                    }
+                    i += 1;
+                    continue;
+                }
+                if c == '\'' || c == '"' {
+                    target_quote = Some(c);
+                    i += 1;
+                    continue;
+                }
+                if c.is_whitespace() || matches!(c, ';' | '|' | '&') {
+                    break;
+                }
+                i += 1;
+            }
+            out.extend(chars[start..i].iter());
+            out.push_str(" 2>&1");
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
 fn rewrite_pipe_and(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());

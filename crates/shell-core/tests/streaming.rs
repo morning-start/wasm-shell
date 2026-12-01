@@ -49,6 +49,13 @@ fn streamed_native_redirect_writes_file() {
     let text = std::fs::read_to_string(dir.join("rev.txt")).expect("rev.txt");
     assert!(text.contains("rev"), "{text}");
 
+    let code = registry
+        .run_line_streaming("cmd /C echo all &> all.txt", &[], &mut session)
+        .expect("run");
+    assert_eq!(code, 0);
+    let text = std::fs::read_to_string(dir.join("all.txt")).expect("all.txt");
+    assert!(text.contains("all"), "{text}");
+
     std::fs::write(dir.join("input.txt"), "hi\nbye\n").expect("input");
     let code = registry
         .run_line_streaming(
