@@ -382,7 +382,7 @@ fn parse_assignments(nodes: &[Node]) -> Result<Vec<(String, String)>, ParseError
         let (name, value) = value
             .split_once('=')
             .ok_or_else(|| ParseError::Syntax("assignment without '='".into()))?;
-        if !is_identifier(name) {
+        if !is_assignment_target(name) {
             return Err(ParseError::Syntax(format!("invalid variable name: {name}")));
         }
         out.push((name.to_string(), value.to_string()));
@@ -397,6 +397,20 @@ fn is_identifier(name: &str) -> bool {
         _ => return false,
     }
     chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+fn is_assignment_target(name: &str) -> bool {
+    if is_identifier(name) {
+        return true;
+    }
+    let Some((base, index)) = name.split_once('[') else {
+        return false;
+    };
+    let Some(index) = index.strip_suffix(']') else {
+        return false;
+    };
+    is_identifier(base)
+        && (index == "@" || index == "*" || (!index.is_empty() && index.chars().all(|ch| ch.is_ascii_digit())))
 }
 
 /// Keep a word's raw source text; expansion is deferred.
