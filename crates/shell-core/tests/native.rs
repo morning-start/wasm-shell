@@ -116,6 +116,12 @@ fn expanded_native_pipeline_streams() {
     std::fs::create_dir_all(&dir).expect("dir");
     let native = registry(&dir, true);
     let output = native
+        .run_line("cmd /C echo hello |& cmd /C findstr hello", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hello"));
+
+    let output = native
         .run_line("X=cmd; $X /C echo hello | $X /C findstr hello", &[])
         .expect("run");
     assert_eq!(output.exit_code, 0);

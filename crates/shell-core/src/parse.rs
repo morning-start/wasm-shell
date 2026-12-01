@@ -119,7 +119,7 @@ impl std::error::Error for ParseError {}
 /// Supports newline/`;`/`&&`/`||` lists; `&`, `|&` and compound commands
 /// are rejected for now.
 pub fn parse_line(line: &str) -> Result<Vec<ListItem>, ParseError> {
-    let line = rewrite_arithmetic_commands(&rewrite_conditionals(line));
+    let line = rewrite_arithmetic_commands(&rewrite_conditionals(&rewrite_pipe_and(line)));
     let nodes = rable::parse(&line, false)
         .map_err(|err| ParseError::Syntax(format!("line {}: {}", err.line(), err.message())))?;
 
@@ -741,6 +741,41 @@ mod tests {
 /// Lower basic `[[ ... ]]` expressions to `test ...` before handing the line
 /// to rable. This keeps the conditional AST out of the executor; compound
 /// `&&`/`||` inside `[[ ]]` are not lowered yet.
+fn rewrite_pipe_and(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = quote {
+            out.push(ch);
+            if ch == '\\' && q == '"' && i + 1 < chars.len() {
+                i += 1;
+                out.push(chars[i]);
+            } else if ch == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '|' && chars.get(i + 1) == Some(&'&') {
+            out.push_str(" 2>&1 | ");
+            i += 2;
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
 fn rewrite_arithmetic_commands(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
