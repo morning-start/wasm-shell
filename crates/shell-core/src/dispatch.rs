@@ -2250,12 +2250,27 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
 }
 
 fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> CommandOutput {
-    let mut names: Vec<&str> = argv
-        .iter()
-        .skip(1)
-        .map(String::as_str)
-        .filter(|arg| *arg != "-r")
-        .collect();
+    let mut names: Vec<&str> = Vec::new();
+    let mut prompt: Option<&str> = None;
+    let mut index = 1;
+    while index < argv.len() {
+        match argv[index].as_str() {
+            "-r" => {}
+            "-p" => {
+                index += 1;
+                let Some(value) = argv.get(index) else {
+                    return CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: b"read: -p requires an argument\n".to_vec(),
+                        exit_code: 2,
+                    };
+                };
+                prompt = Some(value);
+            }
+            other => names.push(other),
+        }
+        index += 1;
+    }
     if names.is_empty() {
         names.push("REPLY");
     }
@@ -2278,13 +2293,16 @@ fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> 
         let value = fields.get(index).copied().unwrap_or("");
         session.vars.set(*name, value);
     }
+    let mut stderr = Vec::new();
+    if let Some(prompt) = prompt {
+        stderr.extend_from_slice(prompt.as_bytes());
+    }
+    if !had_newline {
+        stderr.extend_from_slice(b"read: unexpected end of file\n");
+    }
     CommandOutput {
         stdout: Vec::new(),
-        stderr: if had_newline {
-            Vec::new()
-        } else {
-            b"read: unexpected end of file\n".to_vec()
-        },
+        stderr,
         exit_code: if had_newline { 0 } else { 1 },
     }
 }
