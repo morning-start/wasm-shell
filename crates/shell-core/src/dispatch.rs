@@ -494,6 +494,56 @@ impl Registry {
         })
     }
 
+    fn exec_source(
+        &self,
+        target: &str,
+        args: &[String],
+        session: &mut Session,
+    ) -> Result<CommandOutput, ShellError> {
+        let sandbox = self
+            .sandbox
+            .with_cwd(&session.cwd)
+            .map_err(|err| ShellError::Redirect(err.to_string()))?;
+        let path = match sandbox.resolve_host(target, false) {
+            Ok(path) => path,
+            Err(err) => {
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("source: {err}\n").into_bytes(),
+                    exit_code: 1,
+                })
+            }
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) => {
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("source: {}: {err}\n", path.display()).into_bytes(),
+                    exit_code: 1,
+                })
+            }
+        };
+
+        let saved: Vec<Option<String>> = (1..=9)
+            .map(|index| session.vars.remove(&index.to_string()))
+            .collect();
+        for (index, arg) in args.iter().take(9).enumerate() {
+            session.vars.set((index + 1).to_string(), arg.clone());
+        }
+        let result = self.run_line_in_session(&text, &[], session);
+        for (index, value) in saved.into_iter().enumerate() {
+            let name = (index + 1).to_string();
+            match value {
+                Some(value) => session.vars.set(name, value),
+                None => {
+                    session.vars.remove(&name);
+                }
+            }
+        }
+        result
+    }
+
     fn native_command(
         &self,
         argv: &[String],
@@ -859,7 +909,19 @@ impl Registry {
                 continue;
             }
 
-            let output = if expanded.argv.first().map(String::as_str) == Some("export") {
+            let output = if matches!(
+                expanded.argv.first().map(String::as_str),
+                Some("source") | Some(".")
+            ) {
+                let target = expanded
+                    .argv
+                    .get(1)
+                    .ok_or_else(|| ShellError::Expansion("source: filename required".into()))?
+                    .clone();
+                self.exec_source(&target, &expanded.argv[2..], session)?
+            } else if expanded.argv.first().map(String::as_str) == Some("read") {
+                read_builtin(&expanded.argv, &mut input, session)
+            } else if expanded.argv.first().map(String::as_str) == Some("export") {
                 if expanded.argv.len() == 1 && expanded.assignments.is_empty() {
                     let mut lines = String::new();
                     for (name, value) in &session.exports {
@@ -1381,4 +1443,43 @@ fn is_literal_native_word(word: &str) -> bool {
                     '_' | '-' | '.' | '/' | ':' | '%' | '+' | '=' | '@' | ','
                 )
         })
+}
+fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> CommandOutput {
+    let mut names: Vec<&str> = argv
+        .iter()
+        .skip(1)
+        .map(String::as_str)
+        .filter(|arg| *arg != "-r")
+        .collect();
+    if names.is_empty() {
+        names.push("REPLY");
+    }
+
+    let newline = input.iter().position(|byte| *byte == b'\n');
+    let (line, had_newline) = match newline {
+        Some(index) => {
+            let line = input[..index].to_vec();
+            input.drain(..=index);
+            (line, true)
+        }
+        None => (std::mem::take(input), false),
+    };
+    let mut text = String::from_utf8_lossy(&line).to_string();
+    if text.ends_with('\r') {
+        text.pop();
+    }
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    for (index, name) in names.iter().enumerate() {
+        let value = fields.get(index).copied().unwrap_or("");
+        session.vars.set(*name, value);
+    }
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: if had_newline {
+            Vec::new()
+        } else {
+            b"read: unexpected end of file\n".to_vec()
+        },
+        exit_code: if had_newline { 0 } else { 1 },
+    }
 }
