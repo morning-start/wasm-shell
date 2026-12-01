@@ -1,0 +1,62 @@
+//! Bash compatibility: arithmetic expansion and [[ ]] lowering.
+
+use std::path::PathBuf;
+
+use shell_core::{Access, Mount, Sandbox};
+
+fn registry(root: &std::path::Path) -> shell_core::Registry {
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    let sandbox = Sandbox::new(vec![Mount {
+        host: root.to_path_buf(),
+        guest: ".".to_string(),
+        access: Access::ReadOnly,
+    }])
+    .expect("sandbox");
+    let engine = shell_core::engine().expect("engine");
+    shell_core::Registry::discover(engine, modules, sandbox).expect("registry")
+}
+
+#[test]
+fn arithmetic_expansion() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-arith-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir);
+
+    let output = registry.run_line("echo $((1 + 2 * 3))", &[]).expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n");
+
+    let output = registry
+        .run_line("X=5; echo $((X * 2 + 1))", &[])
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "11\n");
+
+    let output = registry.run_line("echo $(((1 + 2) * 3))", &[]).expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "9\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn double_bracket_conditions() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-cond-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("exists.txt"), "x").expect("write");
+    let registry = registry(&dir);
+
+    let output = registry
+        .run_line("[[ foo == foo ]] && echo str-ok", &[])
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "str-ok\n");
+
+    let output = registry
+        .run_line("[[ -f exists.txt ]] && echo file-ok", &[])
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "file-ok\n");
+
+    let output = registry
+        .run_line("if [[ 2 -gt 1 ]]; then echo if-ok; fi", &[])
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "if-ok\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

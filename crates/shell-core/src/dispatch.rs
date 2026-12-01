@@ -909,7 +909,21 @@ impl Registry {
                 continue;
             }
 
-            let output = if matches!(
+            let output = if expanded.argv.first().map(String::as_str) == Some("[[") {
+                let mut args: Vec<String> = expanded.argv[1..].to_vec();
+                if args.last().map(String::as_str) != Some("]]") {
+                    return Ok(CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: b"[[ : missing ]]\n".to_vec(),
+                        exit_code: 2,
+                    });
+                }
+                args.pop();
+                let mut argv = vec!["[".to_string()];
+                argv.extend(args);
+                argv.push("]".to_string());
+                test_builtin(&argv, &sandbox)
+            } else if matches!(
                 expanded.argv.first().map(String::as_str),
                 Some("source") | Some(".")
             ) {
@@ -1298,8 +1312,10 @@ fn test_builtin(argv: &[String], sandbox: &Sandbox) -> CommandOutput {
             _ => return test_error(&format!("unknown unary operator {}", args[0])),
         },
         3 => match args[1] {
-            "=" => args[0] == args[2],
+            "=" | "==" => args[0] == args[2],
             "!=" => args[0] != args[2],
+            "<" => args[0] < args[2],
+            ">" => args[0] > args[2],
             "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => {
                 let left = match args[0].parse::<i64>() {
                     Ok(value) => value,
@@ -1412,6 +1428,7 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "false"
             | "test"
             | "["
+            | "[["
             | "exit"
             | "cd"
             | "pwd"

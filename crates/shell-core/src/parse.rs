@@ -118,7 +118,8 @@ impl std::error::Error for ParseError {}
 /// Supports newline/`;`/`&&`/`||` lists; `&`, `|&` and compound commands
 /// are rejected for now.
 pub fn parse_line(line: &str) -> Result<Vec<ListItem>, ParseError> {
-    let nodes = rable::parse(line, false)
+    let line = rewrite_conditionals(line);
+    let nodes = rable::parse(&line, false)
         .map_err(|err| ParseError::Syntax(format!("line {}: {}", err.line(), err.message())))?;
 
     let mut items = Vec::new();
@@ -415,9 +416,7 @@ fn validate_parts(parts: &[Node]) -> Result<(), ParseError> {
             | NodeKind::ParamExpansion { .. }
             | NodeKind::ParamLength { .. }
             | NodeKind::CommandSubstitution { .. } => {}
-            NodeKind::ArithmeticExpansion { .. } => {
-                return Err(ParseError::Unsupported("arithmetic expansion".into()))
-            }
+            NodeKind::ArithmeticExpansion { .. } => {}
             NodeKind::ProcessSubstitution { .. } => {
                 return Err(ParseError::Unsupported("process substitution".into()))
             }
@@ -723,4 +722,70 @@ mod tests {
             other => panic!("expected a simple command, got {other:?}"),
         }
     }
+}
+/// Lower basic `[[ ... ]]` expressions to `test ...` before handing the line
+/// to rable. This keeps the conditional AST out of the executor; compound
+/// `&&`/`||` inside `[[ ]]` are not lowered yet.
+fn rewrite_conditionals(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = quote {
+            out.push(ch);
+            if ch == '\\' && q == '"' && i + 1 < chars.len() {
+                i += 1;
+                out.push(chars[i]);
+            } else if ch == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '[' && chars.get(i + 1) == Some(&'[') {
+            out.push_str("test ");
+            i += 2;
+            let mut inner = String::new();
+            let mut inner_quote: Option<char> = None;
+            while i < chars.len() {
+                let c = chars[i];
+                if let Some(q) = inner_quote {
+                    inner.push(c);
+                    if c == '\\' && q == '"' && i + 1 < chars.len() {
+                        i += 1;
+                        inner.push(chars[i]);
+                    } else if c == q {
+                        inner_quote = None;
+                    }
+                    i += 1;
+                    continue;
+                }
+                if c == '\'' || c == '"' {
+                    inner_quote = Some(c);
+                    inner.push(c);
+                    i += 1;
+                    continue;
+                }
+                if c == ']' && chars.get(i + 1) == Some(&']') {
+                    i += 2;
+                    break;
+                }
+                inner.push(c);
+                i += 1;
+            }
+            out.push_str(&inner.replace("&&", "-a").replace("||", "-o"));
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
 }

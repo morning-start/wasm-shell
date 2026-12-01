@@ -296,6 +296,30 @@ fn expand_dollar(
             out.push_str(&positional_join(vars));
             Ok(i + 1)
         }
+        '(' if chars.get(i + 1) == Some(&'(') => {
+            let start = i + 2;
+            let mut j = start;
+            let mut depth = 1usize;
+            while j < chars.len() {
+                match chars[j] {
+                    '(' => depth += 1,
+                    ')' => {
+                        if depth == 1 {
+                            if chars.get(j + 1) == Some(&')') {
+                                let expr: String = chars[start..j].iter().collect();
+                                out.push_str(&eval_arithmetic(&expr, vars)?.to_string());
+                                return Ok(j + 2);
+                            }
+                        } else {
+                            depth -= 1;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            Err(ExpandError("unterminated $((...))".into()))
+        }
         '(' => {
             let start = i + 1;
             let mut j = start;
@@ -440,5 +464,138 @@ mod tests {
     #[test]
     fn rejects_parameter_operators() {
         assert!(expand_word("${HOME:-x}", &vars(), 0).is_err());
+    }
+}
+fn eval_arithmetic(expr: &str, vars: &Vars) -> Result<i64, ExpandError> {
+    let chars: Vec<char> = expr.chars().collect();
+    let mut parser = ArithParser {
+        chars: &chars,
+        pos: 0,
+        vars,
+    };
+    let value = parser.expression()?;
+    parser.skip_space();
+    if parser.pos != parser.chars.len() {
+        return Err(ExpandError(format!(
+            "arithmetic: unexpected '{}'",
+            parser.chars[parser.pos]
+        )));
+    }
+    Ok(value)
+}
+
+struct ArithParser<'a> {
+    chars: &'a [char],
+    pos: usize,
+    vars: &'a Vars,
+}
+
+impl ArithParser<'_> {
+    fn skip_space(&mut self) {
+        while self.pos < self.chars.len() && self.chars[self.pos].is_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        self.skip_space();
+        self.chars.get(self.pos).copied()
+    }
+
+    fn expression(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.term()?;
+        loop {
+            match self.peek() {
+                Some('+') => {
+                    self.pos += 1;
+                    value += self.term()?;
+                }
+                Some('-') => {
+                    self.pos += 1;
+                    value -= self.term()?;
+                }
+                _ => return Ok(value),
+            }
+        }
+    }
+
+    fn term(&mut self) -> Result<i64, ExpandError> {
+        let mut value = self.factor()?;
+        loop {
+            match self.peek() {
+                Some('*') => {
+                    self.pos += 1;
+                    value *= self.factor()?;
+                }
+                Some('/') => {
+                    self.pos += 1;
+                    let divisor = self.factor()?;
+                    if divisor == 0 {
+                        return Err(ExpandError("arithmetic: division by zero".into()));
+                    }
+                    value /= divisor;
+                }
+                Some('%') => {
+                    self.pos += 1;
+                    let divisor = self.factor()?;
+                    if divisor == 0 {
+                        return Err(ExpandError("arithmetic: division by zero".into()));
+                    }
+                    value %= divisor;
+                }
+                _ => return Ok(value),
+            }
+        }
+    }
+
+    fn factor(&mut self) -> Result<i64, ExpandError> {
+        match self.peek() {
+            Some('+') => {
+                self.pos += 1;
+                self.factor()
+            }
+            Some('-') => {
+                self.pos += 1;
+                Ok(-self.factor()?)
+            }
+            Some('(') => {
+                self.pos += 1;
+                let value = self.expression()?;
+                if self.peek() != Some(')') {
+                    return Err(ExpandError("arithmetic: missing ')'".into()));
+                }
+                self.pos += 1;
+                Ok(value)
+            }
+            Some(ch) if ch.is_ascii_digit() => {
+                let start = self.pos;
+                while self.pos < self.chars.len() && self.chars[self.pos].is_ascii_digit() {
+                    self.pos += 1;
+                }
+                let text: String = self.chars[start..self.pos].iter().collect();
+                text.parse()
+                    .map_err(|_| ExpandError("arithmetic: invalid number".into()))
+            }
+            Some(ch) if ch == '$' || ch == '_' || ch.is_ascii_alphabetic() => {
+                if ch == '$' {
+                    self.pos += 1;
+                }
+                let start = self.pos;
+                while self.pos < self.chars.len()
+                    && (self.chars[self.pos] == '_' || self.chars[self.pos].is_ascii_alphanumeric())
+                {
+                    self.pos += 1;
+                }
+                let name: String = self.chars[start..self.pos].iter().collect();
+                if name.is_empty() {
+                    return Err(ExpandError("arithmetic: empty variable".into()));
+                }
+                let value = self.vars.get(&name).unwrap_or("0");
+                value
+                    .parse()
+                    .map_err(|_| ExpandError(format!("arithmetic: {name} is not a number")))
+            }
+            _ => Err(ExpandError("arithmetic: expected value".into())),
+        }
     }
 }
