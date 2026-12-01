@@ -889,6 +889,26 @@ impl Registry {
                         "+u" => session.vars.set_nounset(false),
                         "-o" | "+o" => {
                             let enabled = args[index] == "-o";
+                            if args.get(index + 1).is_none() {
+                                let mut stdout = String::new();
+                                stdout.push_str(&format!(
+                                    "errexit {}\n",
+                                    if session.errexit { "on" } else { "off" }
+                                ));
+                                stdout.push_str(&format!(
+                                    "nounset {}\n",
+                                    if session.vars.nounset() { "on" } else { "off" }
+                                ));
+                                stdout.push_str(&format!(
+                                    "pipefail {}\n",
+                                    if session.pipefail { "on" } else { "off" }
+                                ));
+                                return Ok(CommandOutput {
+                                    stdout: stdout.into_bytes(),
+                                    stderr: Vec::new(),
+                                    exit_code: 0,
+                                });
+                            }
                             index += 1;
                             match args.get(index).map(String::as_str) {
                                 Some("pipefail") => session.pipefail = enabled,

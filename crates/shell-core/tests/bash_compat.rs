@@ -70,6 +70,11 @@ fn arithmetic_expansion() {
         "true-ok\nfalse-ok\n4\n"
     );
 
+    let output = registry.run_line("set -o", &[]).expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("pipefail off"), "{stdout}");
+    assert!(stdout.contains("errexit off"), "{stdout}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
