@@ -55,5 +55,10 @@ fn array_literal_and_expansions() {
         .expect("negative index");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "three\n");
 
+    let output = registry
+        .run_line("x=hello; echo \"${x^^}:${x^}:${x,,}\"", &[])
+        .expect("case");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "HELLO:Hello:hello\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

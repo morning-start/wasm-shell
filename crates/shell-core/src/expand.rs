@@ -419,6 +419,45 @@ fn expand_dollar(
                 }
             }
 
+            for (suffix, upper, all) in [
+                ("^^", true, true),
+                (",,", false, true),
+                ("^", true, false),
+                (",", false, false),
+            ] {
+                if let Some(name) = content.strip_suffix(suffix) {
+                    if !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+                    {
+                        let value = lookup(vars, name)?;
+                        let converted = if all {
+                            if upper {
+                                value.to_uppercase()
+                            } else {
+                                value.to_lowercase()
+                            }
+                        } else {
+                            let mut chars = value.chars();
+                            match chars.next() {
+                                Some(first) => {
+                                    let first = if upper {
+                                        first.to_uppercase().collect::<String>()
+                                    } else {
+                                        first.to_lowercase().collect::<String>()
+                                    };
+                                    format!("{first}{}", chars.as_str())
+                                }
+                                None => String::new(),
+                            }
+                        };
+                        out.push_str(&converted);
+                        return Ok(i);
+                    }
+                }
+            }
+
             if let Some((base, index)) = content.split_once('[') {
                 if let Some(index) = index.strip_suffix(']') {
                     if let Some(back) = index.strip_prefix('-') {
