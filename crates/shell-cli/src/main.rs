@@ -166,11 +166,8 @@ fn run(cli: Cli) -> Result<u8> {
             }
             let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             let mut session = Session::new(&script_vars);
-            match registry.run_line_in_session(&source, &[], &mut session) {
-                Ok(output) => {
-                    write_output(&output)?;
-                    Ok(clamp_exit(output.exit_code))
-                }
+            match registry.run_line_streaming(&source, &[], &mut session) {
+                Ok(code) => Ok(clamp_exit(code)),
                 Err(shell_core::ShellError::Exit(code)) => Ok(clamp_exit(code)),
                 Err(err) => {
                     eprintln!("wasm-shell: {err}");
@@ -239,9 +236,8 @@ fn run(cli: Cli) -> Result<u8> {
                 }
 
                 let source = std::mem::take(&mut buffer);
-                match registry.run_line_in_session(&source, &[], &mut session) {
-                    Ok(output) => {
-                        write_output(&output)?;
+                match registry.run_line_streaming(&source, &[], &mut session) {
+                    Ok(_) => {
                         if let Some(helper) = editor.helper_mut() {
                             if let Ok(sandbox) = registry.sandbox().with_cwd(&session.cwd) {
                                 helper.cwd = sandbox.cwd_mount().host.clone();

@@ -645,7 +645,7 @@ impl Registry {
         session: &Session,
         sandbox: &Sandbox,
     ) -> Option<Vec<SimpleCommand>> {
-        if pipeline.commands.len() < 2 {
+        if pipeline.commands.is_empty() {
             return None;
         }
         let mut expanded = Vec::with_capacity(pipeline.commands.len());
@@ -800,8 +800,10 @@ impl Registry {
             .sandbox
             .with_cwd(&session.cwd)
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
-        if let Some(commands) = self.streamable_native(pipeline, session, &sandbox) {
-            return self.exec_native_pipeline(&commands, stdin, session, &sandbox);
+        if pipeline.commands.len() >= 2 {
+            if let Some(commands) = self.streamable_native(pipeline, session, &sandbox) {
+                return self.exec_native_pipeline(&commands, stdin, session, &sandbox);
+            }
         }
         let mut input = stdin.to_vec();
         let mut stderr = Vec::new();
@@ -1120,6 +1122,108 @@ impl Registry {
     ) -> Result<CommandOutput, ShellError> {
         let mut session = Session::new(vars);
         self.run_line_in_session(line, stdin, &mut session)
+    }
+
+    /// Execute a line, streaming all-native pipelines directly to the
+    /// process stdout/stderr instead of buffering them. Other commands fall
+    /// back to [`Self::run_line_in_session`] and have their output written.
+    pub fn run_line_streaming(
+        &self,
+        line: &str,
+        stdin: &[u8],
+        session: &mut Session,
+    ) -> Result<u32, ShellError> {
+        use std::io::Write;
+
+        let items = parse::parse_line(line)?;
+        if items.len() == 1 && items[0].op == ListOp::Sequence {
+            if let Command::Simple(pipeline) = &items[0].command {
+                let sandbox = self
+                    .sandbox
+                    .with_cwd(&session.cwd)
+                    .map_err(|err| ShellError::Expansion(err.to_string()))?;
+                if let Some(commands) = self.streamable_native(pipeline, session, &sandbox) {
+                    let code = self.exec_native_inherit(&commands, stdin, session, &sandbox)?;
+                    session.last_status = code;
+                    return Ok(code);
+                }
+            }
+        }
+        let output = self.run_line_in_session(line, stdin, session)?;
+        let _ = std::io::stdout().write_all(&output.stdout);
+        let _ = std::io::stderr().write_all(&output.stderr);
+        Ok(output.exit_code)
+    }
+
+    fn exec_native_inherit(
+        &self,
+        commands: &[SimpleCommand],
+        stdin: &[u8],
+        session: &mut Session,
+        sandbox: &Sandbox,
+    ) -> Result<u32, ShellError> {
+        use std::io::Write;
+
+        let last = commands.len() - 1;
+        let mut children: Vec<Child> = Vec::with_capacity(commands.len());
+        let mut previous: Option<ChildStdout> = None;
+        for (index, command) in commands.iter().enumerate() {
+            let mut child_command = self.native_command(&command.argv, sandbox, &session.exports);
+            child_command.stdin(if index == 0 {
+                Stdio::piped()
+            } else {
+                Stdio::from(previous.take().expect("previous stdout"))
+            });
+            child_command.stdout(if index == last {
+                Stdio::inherit()
+            } else {
+                Stdio::piped()
+            });
+            child_command.stderr(Stdio::inherit());
+            let mut child = child_command.spawn().map_err(|err| {
+                ShellError::Expansion(format!("{}: {err}", commands[index].argv[0]))
+            })?;
+            #[cfg(windows)]
+            if let Some(job) = &self.job {
+                job.assign(&child);
+            }
+            if index != last {
+                previous = child.stdout.take();
+            }
+            children.push(child);
+        }
+        if let Some(mut pipe) = children[0].stdin.take() {
+            let _ = pipe.write_all(stdin);
+        }
+        let mut last_child = children.pop().expect("pipeline");
+        let mut interrupted = false;
+        let status = loop {
+            if crate::interrupt::take() {
+                interrupted = true;
+                let _ = last_child.kill();
+                break last_child
+                    .wait()
+                    .map_err(|err| ShellError::Expansion(format!("pipeline: waiting: {err}")))?;
+            }
+            if let Some(status) = last_child
+                .try_wait()
+                .map_err(|err| ShellError::Expansion(format!("pipeline: waiting: {err}")))?
+            {
+                break status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        for mut child in children {
+            if interrupted {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
+        if interrupted {
+            Ok(130)
+        } else {
+            Ok(status.code().unwrap_or(1).max(0) as u32)
+        }
     }
 
     /// Execute a line against an existing session, preserving variables,
