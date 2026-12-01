@@ -127,3 +127,28 @@ fn cd_dash_returns_to_previous_directory() {
     assert_eq!(session.vars.get("OLDPWD"), Some("/sub"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn cd_without_argument_uses_home() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-home-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sub")).expect("mkdir");
+    let sandbox = Sandbox::new(vec![Mount {
+        host: dir.clone(),
+        guest: ".".to_string(),
+        access: Access::ReadOnly,
+    }])
+    .expect("sandbox");
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    let engine = shell_core::engine().expect("engine");
+    let registry = shell_core::Registry::discover(engine, modules, sandbox).expect("registry");
+    let mut session = Session::new(&Vars::from_pairs([("HOME", "/sub")]));
+
+    registry
+        .run_line_in_session("cd", &[], &mut session)
+        .expect("cd");
+    assert_eq!(session.cwd, "/sub");
+    registry
+        .run_line_in_session("cd ~", &[], &mut session)
+        .expect("cd ~");
+    assert_eq!(session.cwd, "/sub");
+    let _ = std::fs::remove_dir_all(&dir);
+}

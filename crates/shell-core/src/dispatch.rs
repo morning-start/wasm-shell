@@ -972,7 +972,19 @@ impl Registry {
             }
 
             if expanded.argv.first().map(String::as_str) == Some("cd") {
-                let requested = expanded.argv.get(1).map(String::as_str).unwrap_or("/");
+                let requested_from = expanded.argv.get(1).map(String::as_str);
+                let requested = match requested_from {
+                    Some(value) => value,
+                    None => session.vars.get("HOME").unwrap_or("/"),
+                };
+                let expanded_home = if requested == "~" {
+                    session.vars.get("HOME").unwrap_or(requested).to_string()
+                } else if let Some(rest) = requested.strip_prefix("~/") {
+                    format!("{}/{}", session.vars.get("HOME").unwrap_or("/"), rest)
+                } else {
+                    requested.to_string()
+                };
+                let requested = expanded_home.as_str();
                 let target = if requested == "-" {
                     match session.vars.get("OLDPWD") {
                         Some(value) => value.to_string(),
