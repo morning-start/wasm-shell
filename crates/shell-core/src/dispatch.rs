@@ -445,9 +445,22 @@ impl Registry {
     ) -> Result<CommandOutput, ShellError> {
         use std::io::Write;
 
-        let mut command = ProcessCommand::new(name);
+        let (program, use_cmd) = Self::resolve_native(name).unwrap_or_else(|| (PathBuf::from(name), false));
+        let mut command = if use_cmd {
+            let mut line = quote_cmd_arg(&program.to_string_lossy());
+            for arg in &argv[1..] {
+                line.push(' ');
+                line.push_str(&quote_cmd_arg(arg));
+            }
+            let mut command = ProcessCommand::new("cmd");
+            command.arg("/C").arg(line);
+            command
+        } else {
+            let mut command = ProcessCommand::new(&program);
+            command.args(&argv[1..]);
+            command
+        };
         command
-            .args(&argv[1..])
             .current_dir(&sandbox.cwd_mount().host)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -481,6 +494,19 @@ impl Registry {
             stderr: output.stderr,
             exit_code: output.status.code().unwrap_or(1).max(0) as u32,
         })
+    }
+
+    #[cfg(windows)]
+    fn resolve_native(name: &str) -> Option<(PathBuf, bool)> {
+        let path = std::env::var_os("PATH")?;
+        let pathext = std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        resolve_native_in(name, &path, &pathext)
+    }
+
+    #[cfg(not(windows))]
+    fn resolve_native(_name: &str) -> Option<(PathBuf, bool)> {
+        None
     }
 
     fn finish(
@@ -1115,4 +1141,58 @@ fn normalize_cwd(cwd: &str, target: &str) -> String {
         }
     }
     format!("/{}", parts.join("/"))
+}
+#[cfg(windows)]
+fn resolve_native_in(
+    name: &str,
+    path: &std::ffi::OsStr,
+    pathext: &str,
+) -> Option<(PathBuf, bool)> {
+    let needs_cmd = |path: &Path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| {
+                let ext = ext.to_ascii_lowercase();
+                ext == "cmd" || ext == "bat"
+            })
+            .unwrap_or(false)
+    };
+
+    let direct = Path::new(name);
+    if direct.components().count() > 1 || direct.is_absolute() {
+        return direct.is_file().then(|| (direct.to_path_buf(), needs_cmd(direct)));
+    }
+
+    let extensions: Vec<String> = pathext
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(str::to_string)
+        .collect();
+    for dir in std::env::split_paths(path) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some((candidate.clone(), needs_cmd(&candidate)));
+        }
+        for ext in &extensions {
+            let candidate = dir.join(format!("{name}{ext}"));
+            if candidate.is_file() {
+                return Some((candidate.clone(), needs_cmd(&candidate)));
+            }
+        }
+    }
+    None
+}
+
+fn quote_cmd_arg(value: &str) -> String {
+    if value.is_empty() {
+        return "\"\"".to_string();
+    }
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '&' | '|' | '<' | '>' | '^'))
+    {
+        format!("\"{}\"", value.replace('"', "\\\""))
+    } else {
+        value.to_string()
+    }
 }

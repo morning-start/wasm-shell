@@ -38,3 +38,19 @@ fn native_process_and_sandbox_gate() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn cmd_script_runs_through_cmd_exe() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-cmd-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let script = dir.join("hello.cmd");
+    std::fs::write(&script, "@echo hello-cmd\r\n").expect("write");
+
+    let native = registry(&dir, true);
+    let line = format!("\"{}\"", script.display());
+    let output = native.run_line(&line, &[]).expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hello-cmd"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

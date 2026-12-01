@@ -1,8 +1,8 @@
 # wasm-shell
 
-以 **Bash 语法为前端、Wasm 组件为执行单元**的跨平台 Shell。同一批模块脱离开 Shell 后，仍是 Agent 可调用的系统交互能力。
+**Windows 上可直接运行的 Bash 兼容 Shell**：Bash 语法前端 + 原生 PATH 命令 + 可选 wasm 模块。wasm 模块同时可作为 Agent 的安全能力层。
 
-**现状：里程碑 1 完成，里程碑 2 进行中。** 已有 `cat`、`echo`、`ls`、`grep` 四个 MoonBit 模块；宿主用 Rable 解析简单命令与管道、按注册表调度，契约 v0.2 用字节流传递 stdin/stdout。`cat`、`ls`、`grep` 通过 WASI preopen 访问真实文件：默认只读 cwd，可用 `--root`、`--allow-dir`/`--write` 配置多挂载与读写权限；重定向（`>`、`>>`、`<`、`2>`、`2>&1`）由宿主执行并受同一套沙箱约束。变量展开支持 `$VAR`、`${VAR}`、`${#VAR}`、`$?` 与赋值，环境变量需用 `--env` 显式放行；命令替换、REPL 尚未支持。计划见 [路线图](docs/09-roadmap.md)。
+**现状：main 从 v0.1.0 重新起步，优先做 Windows Bash。** 已有 Bash 语法前端、控制流、函数、重定向、here-doc、变量/命令替换、REPL，以及 `cat`/`echo`/`ls`/`grep` 四个 MoonBit 模块。main 已加入原生 PATH fallback：普通模式可跑 `cmd`、`.exe`、`.cmd`/`.bat`，`--sandbox` 只允许内建 + wasm。当前管道仍是缓冲式，交互式行编辑、作业控制、完整 Bash 兼容尚未完成；路线见 [路线图](docs/09-roadmap.md) 与 [ADR 0008](docs/adr/0008-native-execution.md)。
 
 ## release 构建
 
@@ -10,6 +10,8 @@
 cargo build --release -p shell-cli
 ./target/release/shell-cli --version
 ./target/release/shell-cli -c "echo hi"
+./target/release/shell-cli -c "cmd /C echo native"
+./target/release/shell-cli --sandbox -c "cmd /C echo denied"
 ```
 
 ## 快速开始
