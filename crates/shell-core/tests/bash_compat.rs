@@ -54,6 +54,9 @@ fn arithmetic_expansion() {
         .expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "0 1\n");
 
+    let output = registry.run_line("echo $((!0)) $((!5))", &[]).expect("run");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1 0\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

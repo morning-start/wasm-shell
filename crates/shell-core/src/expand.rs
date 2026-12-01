@@ -1007,6 +1007,10 @@ impl ArithParser<'_> {
                 self.pos += 1;
                 Ok(-self.factor()?)
             }
+            Some('!') if self.chars.get(self.pos + 1) != Some(&'=') => {
+                self.pos += 1;
+                Ok(i64::from(self.factor()? == 0))
+            }
             Some('(') => {
                 self.pos += 1;
                 let value = self.expression()?;
