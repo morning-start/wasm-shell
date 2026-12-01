@@ -9,3 +9,4 @@ shell-core = { path = "../shell-core" }
 wasmtime.workspace = true
 anyhow.workspace = true
 rustyline = "15"
+ctrlc = "3"

@@ -487,7 +487,15 @@ impl Registry {
         sandbox: &Sandbox,
         env: &BTreeMap<String, String>,
     ) -> Result<CommandOutput, ShellError> {
-        use std::io::Write;
+        use std::io::{Read, Write};
+
+        if crate::interrupt::take() {
+            return Ok(CommandOutput {
+                stdout: Vec::new(),
+                stderr: b"interrupted\n".to_vec(),
+                exit_code: 130,
+            });
+        }
 
         let mut command = self.native_command(argv, sandbox, env);
         command
@@ -521,13 +529,46 @@ impl Registry {
             pipe.write_all(stdin)
                 .map_err(|err| ShellError::Expansion(format!("{name}: writing stdin: {err}")))?;
         }
-        let output = child
-            .wait_with_output()
-            .map_err(|err| ShellError::Expansion(format!("{name}: waiting: {err}")))?;
+        let mut stdout = child.stdout.take().expect("stdout pipe");
+        let mut stderr = child.stderr.take().expect("stderr pipe");
+        let stdout_thread = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        });
+        let stderr_thread = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let mut interrupted = false;
+        let status = loop {
+            if crate::interrupt::take() {
+                interrupted = true;
+                let _ = child.kill();
+                break child
+                    .wait()
+                    .map_err(|err| ShellError::Expansion(format!("{name}: waiting: {err}")))?;
+            }
+            if let Some(status) = child
+                .try_wait()
+                .map_err(|err| ShellError::Expansion(format!("{name}: waiting: {err}")))?
+            {
+                break status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let mut stdout = stdout_thread.join().unwrap_or_default();
+        let mut stderr = stderr_thread.join().unwrap_or_default();
+        let mut exit_code = status.code().unwrap_or(1).max(0) as u32;
+        if interrupted {
+            exit_code = 130;
+            stderr.extend_from_slice(b"interrupted\n");
+        }
         Ok(CommandOutput {
-            stdout: output.stdout,
-            stderr: output.stderr,
-            exit_code: output.status.code().unwrap_or(1).max(0) as u32,
+            stdout: std::mem::take(&mut stdout),
+            stderr,
+            exit_code,
         })
     }
 
@@ -1037,6 +1078,17 @@ impl Registry {
             } else {
                 self.exec_with_env(&expanded, &input, &sandbox, &session.exports)?
             };
+            let mut output = output;
+            if output.exit_code == 130 {
+                if let Some(command) = session.traps.get("INT").cloned() {
+                    if let Ok(items) = parse::parse_line(&command) {
+                        if let Ok(trap_output) = self.exec_items(&items, &[], session) {
+                            output.stdout.extend_from_slice(&trap_output.stdout);
+                            output.stderr.extend_from_slice(&trap_output.stderr);
+                        }
+                    }
+                }
+            }
             session.last_status = output.exit_code;
             if output.exit_code != 0 {
                 pipe_status = output.exit_code;
