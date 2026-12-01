@@ -369,8 +369,16 @@ fn expand_dollar(
             i += 1;
 
             if let Some(name) = content.strip_prefix('#') {
-                let value = lookup(vars, name)?;
-                out.push_str(&value.chars().count().to_string());
+                if let Some(base) = name
+                    .strip_suffix("[@]")
+                    .or_else(|| name.strip_suffix("[*]"))
+                {
+                    let value = lookup(vars, &format!("{base}[#]"))?;
+                    out.push_str(value);
+                } else {
+                    let value = lookup(vars, name)?;
+                    out.push_str(&value.chars().count().to_string());
+                }
                 return Ok(i);
             }
 
@@ -379,7 +387,7 @@ fn expand_dollar(
             }
             if content
                 .chars()
-                .any(|c| !(c == '_' || c.is_ascii_alphanumeric()))
+                .any(|c| !(c == '_' || c.is_ascii_alphanumeric() || matches!(c, '[' | ']' | '@' | '*')))
             {
                 return Err(ExpandError(format!(
                     "unsupported parameter expansion: ${content}"

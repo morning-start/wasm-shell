@@ -918,7 +918,7 @@ impl Registry {
                 // Pure assignment: update the session and apply redirects
                 // (bash creates/truncates the target even for assignments).
                 for (name, value) in &expanded.assignments {
-                    session.vars.set(name.clone(), value.clone());
+                    set_shell_var(&mut session.vars, name, value);
                 }
                 let plan = RedirectPlan::build(&expanded.redirects, &sandbox)
                     .map_err(|err| ShellError::Redirect(err.to_string()))?;
@@ -1657,6 +1657,21 @@ fn is_literal_native_word(word: &str) -> bool {
                 )
         })
 }
+fn set_shell_var(vars: &mut Vars, name: &str, value: &str) {
+    if value.starts_with('(') && value.ends_with(')') {
+        let items: Vec<&str> = value[1..value.len() - 1].split_whitespace().collect();
+        for (index, item) in items.iter().enumerate() {
+            vars.set(format!("{name}[{index}]"), *item);
+        }
+        vars.set(name, items.first().copied().unwrap_or(""));
+        vars.set(format!("{name}[#]"), items.len().to_string());
+        vars.set(format!("{name}[@]"), items.join(" "));
+        vars.set(format!("{name}[*]"), items.join(" "));
+    } else {
+        vars.set(name, value);
+    }
+}
+
 fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
     if argv.len() == 1 {
         let mut stdout = String::new();
