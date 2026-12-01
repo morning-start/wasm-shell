@@ -1,0 +1,33 @@
+//! CLI streaming path: native output redirects are written directly.
+
+use std::path::PathBuf;
+
+use shell_core::{Access, Mount, Sandbox, Session, Vars};
+
+#[cfg(windows)]
+#[test]
+fn streamed_native_redirect_writes_file() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let modules = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    let sandbox = Sandbox::new(vec![Mount {
+        host: dir.clone(),
+        guest: ".".to_string(),
+        access: Access::ReadWrite,
+    }])
+    .expect("sandbox");
+    let engine = shell_core::engine().expect("engine");
+    let registry = shell_core::Registry::discover(engine, modules, sandbox)
+        .expect("registry")
+        .allow_native(true);
+    let mut session = Session::new(&Vars::default());
+
+    let code = registry
+        .run_line_streaming("cmd /C echo streamed > out.txt", &[], &mut session)
+        .expect("run");
+    assert_eq!(code, 0);
+    let text = std::fs::read_to_string(dir.join("out.txt")).expect("out.txt");
+    assert!(text.contains("streamed"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

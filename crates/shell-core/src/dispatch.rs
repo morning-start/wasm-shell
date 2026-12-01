@@ -1154,7 +1154,15 @@ impl Registry {
                     .with_cwd(&session.cwd)
                     .map_err(|err| ShellError::Expansion(err.to_string()))?;
                 if let Some(commands) = self.streamable_native(pipeline, session, &sandbox) {
-                    let code = self.exec_native_inherit(&commands, stdin, session, &sandbox)?;
+                    let code = self.exec_native_inherit(&commands, stdin, session, &sandbox, None)?;
+                    session.last_status = code;
+                    return Ok(code);
+                }
+                if let Some((commands, file)) =
+                    self.streamable_native_redirected(pipeline, session, &sandbox)
+                {
+                    let code =
+                        self.exec_native_inherit(&commands, stdin, session, &sandbox, file)?;
                     session.last_status = code;
                     return Ok(code);
                 }
@@ -1166,13 +1174,63 @@ impl Registry {
         Ok(output.exit_code)
     }
 
+    fn streamable_native_redirected(
+        &self,
+        pipeline: &Pipeline,
+        session: &Session,
+        sandbox: &Sandbox,
+    ) -> Option<(Vec<SimpleCommand>, Option<File>)> {
+        if pipeline.commands.is_empty() {
+            return None;
+        }
+        let last = pipeline.commands.len() - 1;
+        for (index, command) in pipeline.commands.iter().enumerate() {
+            if index != last && !command.redirects.is_empty() {
+                return None;
+            }
+            if index == last {
+                if command.redirects.len() != 1 {
+                    return None;
+                }
+                let redirect = &command.redirects[0];
+                if redirect.fd != 1
+                    || !matches!(redirect.op, RedirectOp::Write | RedirectOp::Append)
+                {
+                    return None;
+                }
+            }
+        }
+        let plan = RedirectPlan::build(&pipeline.commands[last].redirects, sandbox).ok()?;
+        let (stdout, stderr) = plan.open_outputs().ok()?;
+        drop(stderr);
+        let stdout = stdout?;
+        let mut expanded = Vec::with_capacity(pipeline.commands.len());
+        for command in &pipeline.commands {
+            let command = self.expand_command(command, session, sandbox).ok()?;
+            if command.argv.is_empty() {
+                return None;
+            }
+            let name = command.argv[0].as_str();
+            if is_shell_builtin_name(name)
+                || session.functions.contains_key(name)
+                || self.resolve(name).is_some()
+            {
+                return None;
+            }
+            expanded.push(command);
+        }
+        Some((expanded, Some(stdout)))
+    }
+
     fn exec_native_inherit(
         &self,
         commands: &[SimpleCommand],
         stdin: &[u8],
         session: &mut Session,
         sandbox: &Sandbox,
+        stdout_file: Option<File>,
     ) -> Result<u32, ShellError> {
+        let mut stdout_file = stdout_file;
         use std::io::Write;
 
         let last = commands.len() - 1;
@@ -1186,7 +1244,10 @@ impl Registry {
                 Stdio::from(previous.take().expect("previous stdout"))
             });
             child_command.stdout(if index == last {
-                Stdio::inherit()
+                match stdout_file.take() {
+                    Some(file) => Stdio::from(file),
+                    None => Stdio::inherit(),
+                }
             } else {
                 Stdio::piped()
             });

@@ -9,13 +9,14 @@
 - 新增 `Registry::run_line_streaming`；
 - CLI 的 `-c`、脚本、REPL 改用它；
 - 当整行是单个 pipeline 且展开后全为原生命令时，直接 spawn，最后一级 stdout/stderr 继承终端；
+- 最后一级只带一个 `>`/`>>` 输出重定向时，stdout 直接写入文件，不经过内存缓冲；
 - 其他情况回退到 `run_line_in_session`，再把结果写 stdout/stderr；
 - 流式路径同步 `session.last_status`，中断时返回 130。
 
 ## 结果
 
 - 原生大输出不再进入 `Vec<u8>`，CLI 可实时看到输出；
-- 含 wasm/内建的混合管道和重定向仍走缓冲路径。
+- 含 wasm/内建的混合管道仍走缓冲路径；标准输入重定向、`2>&1`、here-doc 仍缓冲。
 
 ## 限制
 
