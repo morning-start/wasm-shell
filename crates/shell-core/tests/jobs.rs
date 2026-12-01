@@ -55,6 +55,33 @@ fn background_job_is_listed_and_waited() {
 
 #[cfg(windows)]
 #[test]
+fn kill_job_by_number() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-kill-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir);
+    let mut session = Session::new(&Vars::default());
+
+    registry
+        .run_line_in_session("cmd /C ping -n 20 127.0.0.1 &", &[], &mut session)
+        .expect("start");
+    assert_eq!(session.jobs.len(), 1);
+
+    let output = registry
+        .run_line_in_session("kill %1", &[], &mut session)
+        .expect("kill");
+    assert_eq!(output.exit_code, 0);
+    assert!(session.jobs[0].done);
+
+    registry
+        .run_line_in_session("wait", &[], &mut session)
+        .expect("wait");
+    assert!(session.jobs.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+#[test]
 fn wait_n_returns_first_finished_job() {
     let dir = std::env::temp_dir().join(format!("wasm-shell-waitn-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");

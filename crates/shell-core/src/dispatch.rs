@@ -1001,6 +1001,8 @@ impl Registry {
                 self.list_jobs(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("wait") {
                 self.wait_jobs(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("kill") {
+                self.kill_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
@@ -1518,6 +1520,60 @@ impl Registry {
         }
     }
 
+    fn kill_builtin(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        let mut targets: Vec<&str> = Vec::new();
+        for arg in args {
+            if arg == "-l" {
+                return CommandOutput {
+                    stdout: b"HUP INT QUIT KILL TERM\n".to_vec(),
+                    stderr: Vec::new(),
+                    exit_code: 0,
+                };
+            }
+            if arg.starts_with('-') {
+                continue;
+            }
+            targets.push(arg);
+        }
+        if targets.is_empty() {
+            return CommandOutput {
+                stdout: Vec::new(),
+                stderr: b"kill: usage: kill [-SIGNAL] %job | pid\n".to_vec(),
+                exit_code: 2,
+            };
+        }
+        let mut status = 0;
+        for target in targets {
+            let job = if let Some(id) = target.strip_prefix('%') {
+                id.parse::<u32>()
+                    .ok()
+                    .and_then(|id| session.jobs.iter_mut().find(|job| job.id == id))
+            } else {
+                target
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(|pid| session.jobs.iter_mut().find(|job| job.child.id() == pid))
+            };
+            match job {
+                Some(job) => {
+                    if job.child.kill().is_ok() {
+                        job.done = true;
+                    } else {
+                        status = 1;
+                    }
+                }
+                None => {
+                    status = 1;
+                }
+            }
+        }
+        CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: status,
+        }
+    }
+
     fn wait_any_job(&self, session: &mut Session) -> CommandOutput {
         loop {
             if crate::interrupt::take() {
@@ -1900,6 +1956,7 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "printf"
             | "jobs"
             | "wait"
+            | "kill"
             | "break"
             | "continue"
             | "return"
