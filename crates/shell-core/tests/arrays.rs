@@ -35,5 +35,10 @@ fn array_literal_and_expansions() {
         .expect("indexed assignment");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "three\n");
 
+    let output = registry
+        .run_line("a=(one); a+=(two three); echo \"${a[1]}:${a[2]}:${#a[@]}\"", &[])
+        .expect("append");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "two:three:3\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

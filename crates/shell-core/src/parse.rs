@@ -400,6 +400,9 @@ fn is_identifier(name: &str) -> bool {
 }
 
 fn is_assignment_target(name: &str) -> bool {
+    if let Some(base) = name.strip_suffix('+') {
+        return is_identifier(base);
+    }
     if is_identifier(name) {
         return true;
     }

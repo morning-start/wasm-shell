@@ -1762,6 +1762,31 @@ fn is_shell_builtin_name(name: &str) -> bool {
 }
 
 fn set_shell_var(vars: &mut Vars, name: &str, value: &str) {
+    if let Some(base) = name.strip_suffix('+') {
+        let existing = vars.get(base).unwrap_or("").to_string();
+        if value.starts_with('(') && value.ends_with(')') {
+            let mut items: Vec<String> = existing
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            let start = vars
+                .get(&format!("{base}[#]"))
+                .and_then(|count| count.parse::<usize>().ok())
+                .unwrap_or(0);
+            let new_items: Vec<&str> = value[1..value.len() - 1].split_whitespace().collect();
+            for (offset, item) in new_items.iter().enumerate() {
+                vars.set(format!("{base}[{}]", start + offset), *item);
+                items.push((*item).to_string());
+            }
+            vars.set(base, items.first().cloned().unwrap_or_default());
+            vars.set(format!("{base}[#]"), items.len().to_string());
+            vars.set(format!("{base}[@]"), items.join(" "));
+            vars.set(format!("{base}[*]"), items.join(" "));
+        } else {
+            vars.set(base, format!("{existing}{value}"));
+        }
+        return;
+    }
     if value.starts_with('(') && value.ends_with(')') {
         let items: Vec<&str> = value[1..value.len() - 1].split_whitespace().collect();
         for (index, item) in items.iter().enumerate() {
