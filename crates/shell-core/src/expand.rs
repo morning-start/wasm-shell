@@ -386,6 +386,39 @@ fn expand_dollar(
                 return Ok(i);
             }
 
+            if let Some(marker) = content.find("]:") {
+                let name = &content[..=marker];
+                let range = &content[marker + 2..];
+                if name.ends_with("[@]") || name.ends_with("[*]") {
+                    let joined = lookup(vars, name)?;
+                    let items: Vec<&str> = joined.split_whitespace().collect();
+                    let (offset, length) = match range.split_once(':') {
+                        Some((offset, length)) => (
+                            offset.parse::<usize>().map_err(|_| {
+                                ExpandError(format!("invalid array offset: {offset}"))
+                            })?,
+                            Some(length.parse::<usize>().map_err(|_| {
+                                ExpandError(format!("invalid array length: {length}"))
+                            })?),
+                        ),
+                        None => (
+                            range
+                                .parse::<usize>()
+                                .map_err(|_| ExpandError(format!("invalid array offset: {range}")))?,
+                            None,
+                        ),
+                    };
+                    let end = length
+                        .map(|length| offset.saturating_add(length))
+                        .unwrap_or(items.len());
+                    let slice = items
+                        .get(offset.min(items.len())..end.min(items.len()))
+                        .unwrap_or(&[]);
+                    out.push_str(&slice.join(" "));
+                    return Ok(i);
+                }
+            }
+
             if content.is_empty() {
                 return Err(ExpandError("empty parameter name".into()));
             }
