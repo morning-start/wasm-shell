@@ -900,24 +900,16 @@ impl ArithParser<'_> {
     }
 
     fn term(&mut self) -> Result<i64, ExpandError> {
-        let mut value = self.factor()?;
+        let mut value = self.power()?;
         loop {
             match self.peek() {
-                Some('*') if self.chars.get(self.pos + 1) == Some(&'*') => {
-                    self.pos += 2;
-                    let exponent = self.factor()?;
-                    if exponent < 0 {
-                        return Err(ExpandError("arithmetic: negative exponent".into()));
-                    }
-                    value = value.wrapping_pow(exponent as u32);
-                }
-                Some('*') => {
+                Some('*') if self.chars.get(self.pos + 1) != Some(&'*') => {
                     self.pos += 1;
-                    value *= self.factor()?;
+                    value *= self.power()?;
                 }
                 Some('/') => {
                     self.pos += 1;
-                    let divisor = self.factor()?;
+                    let divisor = self.power()?;
                     if divisor == 0 {
                         return Err(ExpandError("arithmetic: division by zero".into()));
                     }
@@ -925,7 +917,7 @@ impl ArithParser<'_> {
                 }
                 Some('%') => {
                     self.pos += 1;
-                    let divisor = self.factor()?;
+                    let divisor = self.power()?;
                     if divisor == 0 {
                         return Err(ExpandError("arithmetic: division by zero".into()));
                     }
@@ -934,6 +926,19 @@ impl ArithParser<'_> {
                 _ => return Ok(value),
             }
         }
+    }
+
+    fn power(&mut self) -> Result<i64, ExpandError> {
+        let value = self.factor()?;
+        if self.peek() == Some('*') && self.chars.get(self.pos + 1) == Some(&'*') {
+            self.pos += 2;
+            let exponent = self.power()?;
+            if exponent < 0 {
+                return Err(ExpandError("arithmetic: negative exponent".into()));
+            }
+            return Ok(value.wrapping_pow(exponent as u32));
+        }
+        Ok(value)
     }
 
     fn factor(&mut self) -> Result<i64, ExpandError> {
