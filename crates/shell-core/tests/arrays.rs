@@ -45,5 +45,10 @@ fn array_literal_and_expansions() {
         .expect("slice");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "two three\n");
 
+    let output = registry
+        .run_line("x=abcdef; echo \"${x:1:2}:${x:2}\"", &[])
+        .expect("substring");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "bc:cdef\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

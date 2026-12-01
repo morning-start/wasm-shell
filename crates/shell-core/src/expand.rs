@@ -419,6 +419,46 @@ fn expand_dollar(
                 }
             }
 
+            if let Some((name, range)) = content.split_once(':') {
+                let valid_name = !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+                    && name
+                        .chars()
+                        .next()
+                        .map(|ch| ch == '_' || ch.is_ascii_alphabetic())
+                        .unwrap_or(false);
+                if valid_name {
+                    let value = lookup(vars, name)?;
+                    let (offset, length) = match range.split_once(':') {
+                        Some((offset, length)) => (
+                            offset.parse::<usize>().map_err(|_| {
+                                ExpandError(format!("invalid substring offset: {offset}"))
+                            })?,
+                            Some(length.parse::<usize>().map_err(|_| {
+                                ExpandError(format!("invalid substring length: {length}"))
+                            })?),
+                        ),
+                        None => (
+                            range.parse::<usize>().map_err(|_| {
+                                ExpandError(format!("invalid substring offset: {range}"))
+                            })?,
+                            None,
+                        ),
+                    };
+                    let chars: Vec<char> = value.chars().collect();
+                    let end = length
+                        .map(|length| offset.saturating_add(length))
+                        .unwrap_or(chars.len());
+                    let slice = chars
+                        .get(offset.min(chars.len())..end.min(chars.len()))
+                        .unwrap_or(&[]);
+                    out.push_str(&slice.iter().collect::<String>());
+                    return Ok(i);
+                }
+            }
+
             if content.is_empty() {
                 return Err(ExpandError("empty parameter name".into()));
             }
