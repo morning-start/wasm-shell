@@ -1,8 +1,13 @@
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
+use rustyline::completion::Completer;
+use rustyline::highlight::Highlighter;
+use rustyline::hint::Hinter;
+use rustyline::validate::Validator;
+use rustyline::{Editor, Helper};
 use shell_core::{Access, Mount, Registry, Sandbox, Session, Vars};
 
 enum Mode {
@@ -176,24 +181,43 @@ fn run(cli: Cli) -> Result<u8> {
         Mode::Repl => {
             let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             let mut session = Session::new(&vars);
-            let stdin = std::io::stdin();
-            let mut lines = stdin.lock().lines();
             let mut buffer = String::new();
+            let mut commands: Vec<String> = registry.commands().map(str::to_string).collect();
+            commands.extend(
+                [
+                    "cd", "pwd", "export", "unset", "set", "echo", "exit", "source", "read",
+                    "trap", "true", "false", "test",
+                ]
+                .iter()
+                .map(|name| name.to_string()),
+            );
+            let mut editor: Editor<ShellHelper, rustyline::history::DefaultHistory> =
+                Editor::new()?;
+            editor.set_helper(Some(ShellHelper { commands }));
+            let history = history_path();
+            if let Some(path) = &history {
+                let _ = editor.load_history(path);
+            }
 
             loop {
-                print!(
-                    "{}",
-                    if buffer.is_empty() {
-                        "wasm-shell> "
-                    } else {
-                        "> "
-                    }
-                );
-                std::io::stdout().flush()?;
-                let Some(line) = lines.next() else {
-                    break;
+                let prompt = if buffer.is_empty() {
+                    "wasm-shell> "
+                } else {
+                    "> "
                 };
-                let line = line?;
+                let line = match editor.readline(prompt) {
+                    Ok(line) => line,
+                    Err(rustyline::error::ReadlineError::Interrupted) => {
+                        buffer.clear();
+                        continue;
+                    }
+                    Err(rustyline::error::ReadlineError::Eof) => break,
+                    Err(err) => {
+                        eprintln!("wasm-shell: {err}");
+                        break;
+                    }
+                };
+                let _ = editor.add_history_entry(line.as_str());
                 if buffer.is_empty() && (line.trim() == "exit" || line.trim() == "quit") {
                     break;
                 }
@@ -211,11 +235,17 @@ fn run(cli: Cli) -> Result<u8> {
                     Ok(output) => {
                         write_output(&output)?;
                         if let Some(code) = session.exit_requested {
+                            if let Some(path) = &history {
+                                let _ = editor.save_history(path);
+                            }
                             return Ok(clamp_exit(code));
                         }
                     }
                     Err(err) => eprintln!("wasm-shell: {err}"),
                 }
+            }
+            if let Some(path) = &history {
+                let _ = editor.save_history(path);
             }
             Ok(0)
         }
@@ -347,5 +377,75 @@ mod tests {
         assert!(shell_incomplete("echo a &&\n"));
         assert!(!shell_incomplete("if true; then\n echo x\nfi\n"));
         assert!(!shell_incomplete("echo hi\n"));
+    }
+}
+struct ShellHelper {
+    commands: Vec<String>,
+}
+
+impl Completer for ShellHelper {
+    type Candidate = String;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        _ctx: &rustyline::Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<String>)> {
+        Ok(complete_command(&self.commands, line, pos))
+    }
+}
+
+impl Hinter for ShellHelper {
+    type Hint = String;
+}
+
+impl Highlighter for ShellHelper {}
+impl Validator for ShellHelper {}
+impl Helper for ShellHelper {}
+
+fn history_path() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .map(|dir| dir.join(".wasm-shell_history"))
+}
+fn complete_command(commands: &[String], line: &str, pos: usize) -> (usize, Vec<String>) {
+    let start = line[..pos]
+        .rfind(|ch: char| ch.is_whitespace())
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    if start != 0 {
+        return (start, Vec::new());
+    }
+    let prefix = &line[..pos];
+    (
+        start,
+        commands
+            .iter()
+            .filter(|command| command.starts_with(prefix))
+            .cloned()
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::complete_command;
+
+    #[test]
+    fn completes_first_command_word() {
+        let commands = vec!["cat".to_string(), "echo".to_string(), "export".to_string()];
+        let (start, matches) = complete_command(&commands, "e", 1);
+        assert_eq!(start, 0);
+        assert_eq!(matches, vec!["echo".to_string(), "export".to_string()]);
+    }
+
+    #[test]
+    fn does_not_complete_arguments() {
+        let commands = vec!["echo".to_string()];
+        let (start, matches) = complete_command(&commands, "echo ec", 7);
+        assert_eq!(start, 5);
+        assert!(matches.is_empty());
     }
 }
