@@ -327,7 +327,7 @@ impl Registry {
     /// percent (5000 = 50%).
     #[cfg(windows)]
     pub fn with_job_limits(
-        mut self,
+        self,
         process_memory: u64,
         job_memory: u64,
         processes: u32,
@@ -1001,8 +1001,17 @@ impl Registry {
             }
 
             if expanded.argv.first().map(String::as_str) == Some("pwd") {
+                let physical = expanded.argv.iter().any(|arg| arg == "-P");
+                let target = if physical {
+                    match self.sandbox.with_cwd(&session.cwd) {
+                        Ok(view) => view.root_host.display().to_string(),
+                        Err(_) => session.cwd.clone(),
+                    }
+                } else {
+                    session.cwd.clone()
+                };
                 return Ok(CommandOutput {
-                    stdout: format!("{}\n", session.cwd).into_bytes(),
+                    stdout: format!("{target}\n").into_bytes(),
                     stderr: Vec::new(),
                     exit_code: 0,
                 });
