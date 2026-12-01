@@ -34,5 +34,11 @@ fn exit_trap_runs_once() {
         .expect("run");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("bye"));
 
+    let output = registry
+        .run_line("trap 'echo bye' EXIT; trap -p EXIT", &[])
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("trap -- 'echo bye' EXIT"), "{stdout}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

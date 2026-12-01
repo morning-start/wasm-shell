@@ -2564,6 +2564,20 @@ fn apply_printf_spec(value: &str, spec: &str) -> String {
 }
 
 fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
+    if argv.get(1).map(String::as_str) == Some("-p") {
+        let filter = argv.get(2).map(|value| value.to_ascii_uppercase());
+        let mut stdout = String::new();
+        for (signal, command) in &session.traps {
+            if filter.as_ref().map(|filter| filter == signal).unwrap_or(true) {
+                stdout.push_str(&format!("trap -- '{command}' {signal}\n"));
+            }
+        }
+        return CommandOutput {
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            exit_code: 0,
+        };
+    }
     if argv.len() == 1 {
         let mut stdout = String::new();
         for (signal, command) in &session.traps {
