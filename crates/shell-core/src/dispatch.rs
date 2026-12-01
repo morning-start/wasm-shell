@@ -1868,6 +1868,7 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
                     consumed = true;
                     let arg = args.get(arg_index).cloned().unwrap_or_default();
                     arg_index += 1;
+                    let start = out.len();
                     match conv {
                         's' => out.push_str(&arg),
                         'c' => out.extend(arg.chars().take(1)),
@@ -1912,6 +1913,8 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
                             out.push(other);
                         }
                     }
+                    let value = out.split_off(start);
+                    out.push_str(&apply_printf_spec(&value, &spec));
                 }
                 other => out.push(other),
             }
@@ -1924,6 +1927,40 @@ fn printf_builtin(argv: &[String]) -> CommandOutput {
         stdout: out.into_bytes(),
         stderr: Vec::new(),
         exit_code: 0,
+    }
+}
+
+fn apply_printf_spec(value: &str, spec: &str) -> String {
+    let mut rest = spec;
+    let left = rest.starts_with('-');
+    if left {
+        rest = &rest[1..];
+    }
+    let zero = !left && rest.starts_with('0');
+    if zero {
+        rest = &rest[1..];
+    }
+    let (width_text, precision_text) = match rest.split_once('.') {
+        Some((width, precision)) => (width, Some(precision)),
+        None => (rest, None),
+    };
+    let width = width_text.parse::<usize>().unwrap_or(0);
+    let precision = precision_text.and_then(|value| value.parse::<usize>().ok());
+    let mut value = value.to_string();
+    if let Some(precision) = precision {
+        value = value.chars().take(precision).collect();
+    }
+    let length = value.chars().count();
+    if length >= width {
+        return value;
+    }
+    let padding = width - length;
+    if left {
+        format!("{value}{}", " ".repeat(padding))
+    } else if zero {
+        format!("{}{value}", "0".repeat(padding))
+    } else {
+        format!("{}{value}", " ".repeat(padding))
     }
 }
 

@@ -27,6 +27,7 @@ fn formats_common_conversions() {
         ("printf 'a\\tb\\n'", "a\tb\n"),
         ("printf '%x\\n' 255", "ff\n"),
         ("printf '%s ' a b", "a b "),
+        ("printf '%5s|%-5s|%.2s\\n' ab cd efgh", "   ab|cd   |ef\n"),
     ];
     for (line, expected) in cases {
         let output = registry.run_line(line, &[]).expect("run");
