@@ -133,6 +133,13 @@ fn export_minus_n_unexports_without_unsetting() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(!stdout.contains("X="), "{stdout}");
     assert!(stdout.contains("ready"));
+
+    let output = registry
+        .run_line("export Y=hello; export -p; echo done", &[])
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Y="), "{stdout}");
+    assert!(stdout.contains("done"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 #[cfg(windows)]

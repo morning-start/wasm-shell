@@ -1032,7 +1032,10 @@ impl Registry {
             } else if expanded.argv.first().map(String::as_str) == Some("read") {
                 read_builtin(&expanded.argv, &mut input, session)
             } else if expanded.argv.first().map(String::as_str) == Some("export") {
-                if expanded.argv.len() == 1 && expanded.assignments.is_empty() {
+                if (expanded.argv.len() == 1
+                    || expanded.argv.get(1).map(String::as_str) == Some("-p"))
+                    && expanded.assignments.is_empty()
+                {
                     let mut lines = String::new();
                     for (name, value) in &session.exports {
                         lines.push_str(&format!("declare -x {name}=\"{value}\"\n"));
