@@ -122,3 +122,16 @@ fn expanded_native_pipeline_streams() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("hello"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn export_minus_n_unexports_without_unsetting() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-unexport-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir, false);
+    let output = registry
+        .run_line("export X=hello; export -n X; export; echo ready", &[])
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("X="), "{stdout}");
+    assert!(stdout.contains("ready"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

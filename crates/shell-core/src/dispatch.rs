@@ -1048,6 +1048,15 @@ impl Registry {
                         stderr: Vec::new(),
                         exit_code: 0,
                     }
+                } else if expanded.argv.get(1).map(String::as_str) == Some("-n") {
+                    for name in &expanded.argv[2..] {
+                        session.exports.remove(name);
+                    }
+                    CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: Vec::new(),
+                        exit_code: 0,
+                    }
                 } else {
                     for (name, value) in &expanded.assignments {
                         session.vars.set(name.clone(), value.clone());
