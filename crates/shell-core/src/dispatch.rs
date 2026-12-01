@@ -998,7 +998,7 @@ impl Registry {
             } else if expanded.argv.first().map(String::as_str) == Some("trap") {
                 trap_builtin(&expanded.argv, session)
             } else if expanded.argv.first().map(String::as_str) == Some("jobs") {
-                self.list_jobs(session)
+                self.list_jobs(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("wait") {
                 self.wait_jobs(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
@@ -1435,7 +1435,9 @@ impl Registry {
         })
     }
 
-    fn list_jobs(&self, session: &mut Session) -> CommandOutput {
+    fn list_jobs(&self, args: &[String], session: &mut Session) -> CommandOutput {
+        let pid_only = args.iter().any(|arg| arg == "-p");
+        let long = args.iter().any(|arg| arg == "-l");
         let mut stdout = String::new();
         for job in &mut session.jobs {
             if !job.done {
@@ -1443,8 +1445,21 @@ impl Registry {
                     job.done = true;
                 }
             }
+            if pid_only {
+                stdout.push_str(&format!("{}\n", job.child.id()));
+                continue;
+            }
             let status = if job.done { "Done" } else { "Running" };
-            stdout.push_str(&format!("[{}] {status}\t{}\n", job.id, job.command));
+            if long {
+                stdout.push_str(&format!(
+                    "[{}] {} {status}\t{}\n",
+                    job.id,
+                    job.child.id(),
+                    job.command
+                ));
+            } else {
+                stdout.push_str(&format!("[{}] {status}\t{}\n", job.id, job.command));
+            }
         }
         CommandOutput {
             stdout: stdout.into_bytes(),
