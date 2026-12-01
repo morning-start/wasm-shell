@@ -419,6 +419,43 @@ fn expand_dollar(
                 }
             }
 
+            for (operator, colon) in [(":-", true), (":+", true), (":?", true), ("-", false), ("+", false), ("?", false)] {
+                if let Some(index) = content.find(operator) {
+                    let name = &content[..index];
+                    let word = &content[index + operator.len()..];
+                    if !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+                    {
+                        let value = vars.get(name);
+                        let present = value.is_some();
+                        let non_empty = value.map(|value| !value.is_empty()).unwrap_or(false);
+                        let use_value = if colon { non_empty } else { present };
+                        match operator {
+                            ":-" | "-" => {
+                                out.push_str(if use_value { value.unwrap_or("") } else { word });
+                            }
+                            ":+" | "+" => {
+                                out.push_str(if use_value { word } else { "" });
+                            }
+                            ":?" | "?" => {
+                                if !use_value {
+                                    return Err(ExpandError(if word.is_empty() {
+                                        format!("{name}: parameter is unset or null")
+                                    } else {
+                                        word.to_string()
+                                    }));
+                                }
+                                out.push_str(value.unwrap_or(""));
+                            }
+                            _ => {}
+                        }
+                        return Ok(i);
+                    }
+                }
+            }
+
             for (suffix, upper, all) in [
                 ("^^", true, true),
                 (",,", false, true),
@@ -601,8 +638,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_parameter_operators() {
-        assert!(expand_word("${HOME:-x}", &vars(), 0).is_err());
+    fn expands_parameter_operators() {
+        assert_eq!(expand_word("${NOPE:-x}", &vars(), 0).unwrap(), "x");
+        assert_eq!(expand_word("${HOME:-x}", &vars(), 0).unwrap(), "/home/u");
+        assert_eq!(expand_word("${HOME:+x}", &vars(), 0).unwrap(), "x");
+        assert!(expand_word("${NOPE:?missing}", &vars(), 0).is_err());
     }
 }
 fn eval_arithmetic(expr: &str, vars: &Vars) -> Result<i64, ExpandError> {

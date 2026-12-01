@@ -60,5 +60,10 @@ fn array_literal_and_expansions() {
         .expect("case");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "HELLO:Hello:hello\n");
 
+    let output = registry
+        .run_line("echo \"${UNSET:-fallback}:${x:+alt}\"", &[])
+        .expect("default");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "fallback:\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
