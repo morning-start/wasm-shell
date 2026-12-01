@@ -139,10 +139,9 @@ fn unknown_command_is_127() {
 fn unsupported_syntax_is_exit_2() {
     let Some(registry) = registry() else { return };
 
-    let err = registry.run_line("echo a & echo b", &[]).unwrap_err();
+    let err = registry.run_line("echo <(echo hi)", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 
-    let err = registry.run_line("echo 
-}hi'", &[]).unwrap_err();
+    let err = registry.run_line("echo $'hi'", &[]).unwrap_err();
     assert_eq!(err.exit_code(), 2);
 }
