@@ -1302,6 +1302,17 @@ impl Registry {
             let file = open_output(&path, append).ok()?;
             let clone = file.try_clone().ok()?;
             (Some(file), Some(clone))
+        } else if redirects.len() == 2
+            && redirects[0].fd == 2
+            && redirects[0].op == RedirectOp::Dup
+            && redirects[0].target == "1"
+            && redirects[1].fd == 1
+            && matches!(redirects[1].op, RedirectOp::Write | RedirectOp::Append)
+        {
+            let append = redirects[1].op == RedirectOp::Append;
+            let path = sandbox.resolve_host(&redirects[1].target, true).ok()?;
+            let file = open_output(&path, append).ok()?;
+            (Some(file), None)
         } else {
             return None;
         };
