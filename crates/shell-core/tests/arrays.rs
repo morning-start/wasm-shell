@@ -65,5 +65,10 @@ fn array_literal_and_expansions() {
         .expect("default");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "fallback:\n");
 
+    let output = registry
+        .run_line("p=foobar; echo \"${p#foo}:${p%bar}\"", &[])
+        .expect("trim");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "bar:foo\n");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

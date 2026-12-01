@@ -419,6 +419,27 @@ fn expand_dollar(
                 }
             }
 
+            for (operator, prefix) in [("##", true), ("#", true), ("%%", false), ("%", false)] {
+                if let Some(index) = content.find(operator) {
+                    let name = &content[..index];
+                    let pattern = &content[index + operator.len()..];
+                    if !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+                    {
+                        let value = lookup(vars, name)?;
+                        let trimmed = if prefix {
+                            value.strip_prefix(pattern).unwrap_or(value)
+                        } else {
+                            value.strip_suffix(pattern).unwrap_or(value)
+                        };
+                        out.push_str(trimmed);
+                        return Ok(i);
+                    }
+                }
+            }
+
             for (operator, colon) in [(":-", true), (":+", true), (":?", true), ("-", false), ("+", false), ("?", false)] {
                 if let Some(index) = content.find(operator) {
                     let name = &content[..index];
