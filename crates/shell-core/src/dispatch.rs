@@ -6,6 +6,7 @@ use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command as ProcessCommand, Stdio};
 
 use wasmtime::Engine;
 
@@ -217,6 +218,7 @@ pub struct Registry {
     engine: Engine,
     sandbox: Sandbox,
     entries: BTreeMap<String, PathBuf>,
+    native: bool,
 }
 
 impl Registry {
@@ -254,7 +256,16 @@ impl Registry {
             engine,
             sandbox,
             entries,
+            native: false,
         })
+    }
+
+    /// Allow falling back to native processes from PATH. Off by default;
+    /// the CLI enables it for the normal Bash shell and disables it for
+    /// sandboxed use.
+    pub fn allow_native(mut self, allow: bool) -> Self {
+        self.native = allow;
+        self
     }
 
     pub fn engine(&self) -> &Engine {
@@ -403,9 +414,13 @@ impl Registry {
             return self.finish(plan, output, stdout_file, stderr_file);
         }
 
-        let path = self
-            .resolve(name)
-            .ok_or_else(|| ShellError::NotFound(name.clone()))?;
+        let Some(path) = self.resolve(name) else {
+            if self.native {
+                let output = self.exec_native(name, &command.argv, &stdin, sandbox)?;
+                return self.finish(plan, output, stdout_file, stderr_file);
+            }
+            return Err(ShellError::NotFound(name.clone()));
+        };
 
         let module = Module::load(&self.engine, path).map_err(|source| ShellError::Module {
             command: name.clone(),
@@ -419,6 +434,53 @@ impl Registry {
                 source,
             })?;
         self.finish(plan, output, stdout_file, stderr_file)
+    }
+
+    fn exec_native(
+        &self,
+        name: &str,
+        argv: &[String],
+        stdin: &[u8],
+        sandbox: &Sandbox,
+    ) -> Result<CommandOutput, ShellError> {
+        use std::io::Write;
+
+        let mut command = ProcessCommand::new(name);
+        command
+            .args(&argv[1..])
+            .current_dir(&sandbox.cwd_mount().host)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("{name}: command not found\n").into_bytes(),
+                    exit_code: 127,
+                })
+            }
+            Err(err) => {
+                return Ok(CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("{name}: {err}\n").into_bytes(),
+                    exit_code: 126,
+                })
+            }
+        };
+        if let Some(mut pipe) = child.stdin.take() {
+            pipe.write_all(stdin)
+                .map_err(|err| ShellError::Expansion(format!("{name}: writing stdin: {err}")))?;
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|err| ShellError::Expansion(format!("{name}: waiting: {err}")))?;
+        Ok(CommandOutput {
+            stdout: output.stdout,
+            stderr: output.stderr,
+            exit_code: output.status.code().unwrap_or(1).max(0) as u32,
+        })
     }
 
     fn finish(

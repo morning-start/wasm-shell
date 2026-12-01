@@ -24,6 +24,7 @@ struct Cli {
     root_writable: bool,
     allow: Vec<Mount>,
     env: Vec<(String, String)>,
+    sandbox: bool,
     mode: Mode,
 }
 
@@ -44,6 +45,7 @@ fn parse_args() -> Result<Cli> {
     let mut root_writable = false;
     let mut allow: Vec<Mount> = Vec::new();
     let mut env: Vec<(String, String)> = Vec::new();
+    let mut sandbox = false;
     let mut mode = None;
 
     while let Some(arg) = argv.next() {
@@ -77,6 +79,7 @@ fn parse_args() -> Result<Cli> {
                 root = PathBuf::from(argv.next().context("--root requires a directory")?);
             }
             "--write" => root_writable = true,
+            "--sandbox" => sandbox = true,
             "--allow-dir" => {
                 let spec = argv.next().context("--allow-dir requires a spec")?;
                 allow.push(parse_allow_dir(&spec)?);
@@ -113,6 +116,7 @@ fn parse_args() -> Result<Cli> {
         root_writable,
         allow,
         env,
+        sandbox,
         mode,
     })
 }
@@ -155,7 +159,7 @@ fn run(cli: Cli) -> Result<u8> {
             for (index, arg) in args.iter().enumerate() {
                 script_vars.set((index + 1).to_string(), arg.clone());
             }
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             let mut session = Session::new(&script_vars);
             match registry.run_line_in_session(&source, &[], &mut session) {
                 Ok(output) => {
@@ -170,7 +174,7 @@ fn run(cli: Cli) -> Result<u8> {
             }
         }
         Mode::Repl => {
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             let mut session = Session::new(&vars);
             let stdin = std::io::stdin();
             let mut lines = stdin.lock().lines();
@@ -216,14 +220,14 @@ fn run(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Mode::List => {
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             for command in registry.commands() {
                 println!("{command}");
             }
             Ok(0)
         }
         Mode::Command(line) => {
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?;
+            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             match registry.run_line_with(&line, &[], &vars) {
                 Ok(output) => {
                     write_output(&output)?;
