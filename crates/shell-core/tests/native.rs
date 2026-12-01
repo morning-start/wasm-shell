@@ -73,3 +73,23 @@ fn exported_variables_reach_native_children() {
     assert_eq!(output.exit_code, 127);
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn native_pipeline_runs_stage_by_stage() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-pipe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+
+    let native = registry(&dir, true);
+    let output = native
+        .run_line("cmd /C echo hello | cmd /C findstr hello", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hello"));
+
+    let output = native
+        .run_line("cmd /C echo hello | cmd /C findstr absent", &[])
+        .expect("run");
+    assert_eq!(output.exit_code, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

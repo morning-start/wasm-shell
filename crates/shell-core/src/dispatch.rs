@@ -6,7 +6,7 @@ use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command as ProcessCommand, Stdio};
+use std::process::{Child, ChildStdout, Command as ProcessCommand, Stdio};
 
 use wasmtime::Engine;
 
@@ -458,24 +458,8 @@ impl Registry {
     ) -> Result<CommandOutput, ShellError> {
         use std::io::Write;
 
-        let (program, use_cmd) = Self::resolve_native(name).unwrap_or_else(|| (PathBuf::from(name), false));
-        let mut command = if use_cmd {
-            let mut line = quote_cmd_arg(&program.to_string_lossy());
-            for arg in &argv[1..] {
-                line.push(' ');
-                line.push_str(&quote_cmd_arg(arg));
-            }
-            let mut command = ProcessCommand::new("cmd");
-            command.arg("/C").arg(line);
-            command
-        } else {
-            let mut command = ProcessCommand::new(&program);
-            command.args(&argv[1..]);
-            command
-        };
+        let mut command = self.native_command(argv, sandbox, env);
         command
-            .current_dir(&sandbox.cwd_mount().host)
-            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -503,6 +487,110 @@ impl Registry {
         let output = child
             .wait_with_output()
             .map_err(|err| ShellError::Expansion(format!("{name}: waiting: {err}")))?;
+        Ok(CommandOutput {
+            stdout: output.stdout,
+            stderr: output.stderr,
+            exit_code: output.status.code().unwrap_or(1).max(0) as u32,
+        })
+    }
+
+    fn native_command(
+        &self,
+        argv: &[String],
+        sandbox: &Sandbox,
+        env: &BTreeMap<String, String>,
+    ) -> ProcessCommand {
+        let name = &argv[0];
+        let (program, use_cmd) =
+            Self::resolve_native(name).unwrap_or_else(|| (PathBuf::from(name), false));
+        let mut command = if use_cmd {
+            let mut line = quote_cmd_arg(&program.to_string_lossy());
+            for arg in &argv[1..] {
+                line.push(' ');
+                line.push_str(&quote_cmd_arg(arg));
+            }
+            let mut command = ProcessCommand::new("cmd");
+            command.arg("/C").arg(line);
+            command
+        } else {
+            let mut command = ProcessCommand::new(&program);
+            command.args(&argv[1..]);
+            command
+        };
+        command
+            .current_dir(&sandbox.cwd_mount().host)
+            .envs(env);
+        command
+    }
+
+    /// Only stream pipelines made entirely of literal native commands. This
+    /// avoids guessing whether expansion has side effects; anything with
+    /// variables, globs, redirects, builtins or wasm modules keeps the
+    /// buffered path.
+    fn can_stream_native(&self, pipeline: &Pipeline, session: &Session) -> bool {
+        if pipeline.commands.len() < 2 {
+            return false;
+        }
+        pipeline.commands.iter().all(|command| {
+            if !command.assignments.is_empty()
+                || !command.redirects.is_empty()
+                || command.argv.is_empty()
+                || !command.argv.iter().all(|word| is_literal_native_word(word))
+            {
+                return false;
+            }
+            let name = command.argv[0].as_str();
+            !is_shell_builtin_name(name)
+                && !session.functions.contains_key(name)
+                && self.resolve(name).is_none()
+        })
+    }
+
+    fn exec_native_pipeline(
+        &self,
+        pipeline: &Pipeline,
+        stdin: &[u8],
+        session: &mut Session,
+        sandbox: &Sandbox,
+    ) -> Result<CommandOutput, ShellError> {
+        use std::io::Write;
+
+        let last = pipeline.commands.len() - 1;
+        let mut children: Vec<Child> = Vec::with_capacity(pipeline.commands.len());
+        let mut previous: Option<ChildStdout> = None;
+        for (index, command) in pipeline.commands.iter().enumerate() {
+            let expanded = self.expand_command(command, session, sandbox)?;
+            let mut command = self.native_command(&expanded.argv, sandbox, &session.exports);
+            command.stdin(if index == 0 {
+                Stdio::piped()
+            } else {
+                Stdio::from(previous.take().expect("previous stdout"))
+            });
+            command.stdout(Stdio::piped());
+            command.stderr(if index == last {
+                Stdio::piped()
+            } else {
+                Stdio::inherit()
+            });
+            let mut child = command
+                .spawn()
+                .map_err(|err| ShellError::Expansion(format!("{}: {err}", expanded.argv[0])))?;
+            if index != last {
+                previous = child.stdout.take();
+            }
+            children.push(child);
+        }
+
+        if let Some(mut pipe) = children[0].stdin.take() {
+            let _ = pipe.write_all(stdin);
+        }
+        let last_child = children.pop().expect("pipeline");
+        let output = last_child
+            .wait_with_output()
+            .map_err(|err| ShellError::Expansion(format!("waiting for pipeline: {err}")))?;
+        for mut child in children {
+            let _ = child.wait();
+        }
         Ok(CommandOutput {
             stdout: output.stdout,
             stderr: output.stderr,
@@ -580,6 +668,9 @@ impl Registry {
             .sandbox
             .with_cwd(&session.cwd)
             .map_err(|err| ShellError::Redirect(err.to_string()))?;
+        if self.can_stream_native(pipeline, session) {
+            return self.exec_native_pipeline(pipeline, stdin, session, &sandbox);
+        }
         let mut input = stdin.to_vec();
         let mut stderr = Vec::new();
         let mut pipe_status = 0;
@@ -1251,4 +1342,43 @@ fn quote_cmd_arg(value: &str) -> String {
     } else {
         value.to_string()
     }
+}
+fn is_shell_builtin_name(name: &str) -> bool {
+    matches!(
+        name,
+        "true"
+            | "false"
+            | "test"
+            | "["
+            | "exit"
+            | "cd"
+            | "pwd"
+            | "export"
+            | "set"
+            | "unset"
+            | "read"
+            | "source"
+            | "."
+            | "trap"
+            | "break"
+            | "continue"
+            | "return"
+            | "alias"
+            | "type"
+            | "command"
+            | "builtin"
+            | "hash"
+            | "umask"
+    )
+}
+
+fn is_literal_native_word(word: &str) -> bool {
+    !word.is_empty()
+        && word.chars().all(|ch| {
+            ch.is_ascii_alphanumeric()
+                || matches!(
+                    ch,
+                    '_' | '-' | '.' | '/' | ':' | '%' | '+' | '=' | '@' | ','
+                )
+        })
 }
