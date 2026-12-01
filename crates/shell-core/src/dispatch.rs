@@ -2252,6 +2252,7 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
 fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> CommandOutput {
     let mut names: Vec<&str> = Vec::new();
     let mut prompt: Option<&str> = None;
+    let mut count: Option<usize> = None;
     let mut index = 1;
     while index < argv.len() {
         match argv[index].as_str() {
@@ -2267,6 +2268,17 @@ fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> 
                 };
                 prompt = Some(value);
             }
+            "-n" => {
+                index += 1;
+                let Some(value) = argv.get(index) else {
+                    return CommandOutput {
+                        stdout: Vec::new(),
+                        stderr: b"read: -n requires an argument\n".to_vec(),
+                        exit_code: 2,
+                    };
+                };
+                count = value.parse::<usize>().ok();
+            }
             other => names.push(other),
         }
         index += 1;
@@ -2275,14 +2287,21 @@ fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> 
         names.push("REPLY");
     }
 
-    let newline = input.iter().position(|byte| *byte == b'\n');
-    let (line, had_newline) = match newline {
-        Some(index) => {
-            let line = input[..index].to_vec();
-            input.drain(..=index);
-            (line, true)
+    let (line, had_newline) = if let Some(count) = count {
+        let take = count.min(input.len());
+        let line = input[..take].to_vec();
+        input.drain(..take);
+        (line, take == count)
+    } else {
+        let newline = input.iter().position(|byte| *byte == b'\n');
+        match newline {
+            Some(index) => {
+                let line = input[..index].to_vec();
+                input.drain(..=index);
+                (line, true)
+            }
+            None => (std::mem::take(input), false),
         }
-        None => (std::mem::take(input), false),
     };
     let mut text = String::from_utf8_lossy(&line).to_string();
     if text.ends_with('\r') {
