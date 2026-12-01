@@ -236,6 +236,8 @@ pub struct Registry {
     sandbox: Sandbox,
     entries: BTreeMap<String, PathBuf>,
     native: bool,
+    #[cfg(windows)]
+    job: Option<crate::job::JobObject>,
 }
 
 impl Registry {
@@ -274,6 +276,8 @@ impl Registry {
             sandbox,
             entries,
             native: false,
+            #[cfg(windows)]
+            job: crate::job::JobObject::new(),
         })
     }
 
@@ -479,7 +483,13 @@ impl Registry {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = match command.spawn() {
-            Ok(child) => child,
+            Ok(child) => {
+                #[cfg(windows)]
+                if let Some(job) = &self.job {
+                    job.assign(&child);
+                }
+                child
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(CommandOutput {
                     stdout: Vec::new(),
@@ -652,6 +662,10 @@ impl Registry {
             let mut child = command
                 .spawn()
                 .map_err(|err| ShellError::Expansion(format!("{}: {err}", expanded.argv[0])))?;
+            #[cfg(windows)]
+            if let Some(job) = &self.job {
+                job.assign(&child);
+            }
             if index != last {
                 previous = child.stdout.take();
             }
@@ -1206,7 +1220,13 @@ impl Registry {
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
         let child = match command.spawn() {
-            Ok(child) => child,
+            Ok(child) => {
+                #[cfg(windows)]
+                if let Some(job) = &self.job {
+                    job.assign(&child);
+                }
+                child
+            }
             Err(err) => {
                 return Ok(CommandOutput {
                     stdout: Vec::new(),

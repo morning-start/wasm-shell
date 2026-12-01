@@ -1,0 +1,23 @@
+# ADR 0018: Job Object kill-on-close
+
+## 状态
+
+接受（main，Windows）
+
+## 决策
+
+- 每个 `Registry` 创建一个 Windows Job Object；
+- 设置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`；
+- 所有原生命令 child（前台、后台、原生 pipeline 各阶段）spawn 后立即 `AssignProcessToJobObject`；
+- `Registry` drop 时关闭 job handle，未退出的 child 被终止。
+
+## 验证
+
+- `tests/job_object.rs` 启动后台 `ping` + 延迟写文件，drop registry 后等待 6 秒，标记文件不存在。
+
+## 限制
+
+- 只做 kill-on-close，没有内存/CPU/进程数上限；
+- 没有受限令牌/AppContainer；
+- 嵌套 Job 依赖 Windows 8+；
+- 非 Windows 无此机制。
