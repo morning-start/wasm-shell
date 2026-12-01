@@ -119,7 +119,7 @@ impl std::error::Error for ParseError {}
 /// Supports newline/`;`/`&&`/`||` lists; `&`, `|&` and compound commands
 /// are rejected for now.
 pub fn parse_line(line: &str) -> Result<Vec<ListItem>, ParseError> {
-    let line = rewrite_conditionals(line);
+    let line = rewrite_arithmetic_commands(&rewrite_conditionals(line));
     let nodes = rable::parse(&line, false)
         .map_err(|err| ParseError::Syntax(format!("line {}: {}", err.line(), err.message())))?;
 
@@ -741,6 +741,74 @@ mod tests {
 /// Lower basic `[[ ... ]]` expressions to `test ...` before handing the line
 /// to rable. This keeps the conditional AST out of the executor; compound
 /// `&&`/`||` inside `[[ ]]` are not lowered yet.
+fn rewrite_arithmetic_commands(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = quote {
+            out.push(ch);
+            if ch == '\\' && q == '"' && i + 1 < chars.len() {
+                i += 1;
+                out.push(chars[i]);
+            } else if ch == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '$' && chars.get(i + 1) == Some(&'(') && chars.get(i + 2) == Some(&'(') {
+            let start = i;
+            i += 3;
+            let mut depth = 1;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '(' {
+                    depth += 1;
+                } else if chars[i] == ')' {
+                    depth -= 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            out.extend(chars[start..i.min(chars.len())].iter());
+            continue;
+        }
+        if ch == '(' && chars.get(i + 1) == Some(&'(') {
+            i += 2;
+            let start = i;
+            let mut depth = 1;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '(' {
+                    depth += 1;
+                } else if chars[i] == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            let inner: String = chars[start..i].iter().collect();
+            i += 2;
+            out.push_str("test $(( ");
+            out.push_str(&inner);
+            out.push_str(" )) -ne 0");
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
 fn rewrite_conditionals(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
