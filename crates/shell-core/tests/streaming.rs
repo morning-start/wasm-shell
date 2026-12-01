@@ -29,5 +29,11 @@ fn streamed_native_redirect_writes_file() {
     let text = std::fs::read_to_string(dir.join("out.txt")).expect("out.txt");
     assert!(text.contains("streamed"), "{text}");
 
+    let code = registry
+        .run_line_streaming("cmd /C echo hi 2> err.txt", &[], &mut session)
+        .expect("run");
+    assert_eq!(code, 0);
+    assert!(dir.join("err.txt").exists());
+
     let _ = std::fs::remove_dir_all(&dir);
 }

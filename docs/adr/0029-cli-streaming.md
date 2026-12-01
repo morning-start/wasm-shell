@@ -9,7 +9,7 @@
 - 新增 `Registry::run_line_streaming`；
 - CLI 的 `-c`、脚本、REPL 改用它；
 - 当整行是单个 pipeline 且展开后全为原生命令时，直接 spawn，最后一级 stdout/stderr 继承终端；
-- 最后一级只带一个 `>`/`>>` 输出重定向时，stdout 直接写入文件，不经过内存缓冲；
+- 最后一级只带一个 `>`/`>>` 或 `2>`/`2>>` 输出重定向时，对应流直接写入文件，不经过内存缓冲；
 - 其他情况回退到 `run_line_in_session`，再把结果写 stdout/stderr；
 - 流式路径同步 `session.last_status`，中断时返回 130。
 

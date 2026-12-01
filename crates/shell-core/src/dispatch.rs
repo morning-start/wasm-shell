@@ -1154,15 +1154,17 @@ impl Registry {
                     .with_cwd(&session.cwd)
                     .map_err(|err| ShellError::Expansion(err.to_string()))?;
                 if let Some(commands) = self.streamable_native(pipeline, session, &sandbox) {
-                    let code = self.exec_native_inherit(&commands, stdin, session, &sandbox, None)?;
+                    let code =
+                        self.exec_native_inherit(&commands, stdin, session, &sandbox, None, None)?;
                     session.last_status = code;
                     return Ok(code);
                 }
-                if let Some((commands, file)) =
+                if let Some((commands, stdout, stderr)) =
                     self.streamable_native_redirected(pipeline, session, &sandbox)
                 {
-                    let code =
-                        self.exec_native_inherit(&commands, stdin, session, &sandbox, file)?;
+                    let code = self.exec_native_inherit(
+                        &commands, stdin, session, &sandbox, stdout, stderr,
+                    )?;
                     session.last_status = code;
                     return Ok(code);
                 }
@@ -1179,11 +1181,13 @@ impl Registry {
         pipeline: &Pipeline,
         session: &Session,
         sandbox: &Sandbox,
-    ) -> Option<(Vec<SimpleCommand>, Option<File>)> {
+    ) -> Option<(Vec<SimpleCommand>, Option<File>, Option<File>)> {
         if pipeline.commands.is_empty() {
             return None;
         }
         let last = pipeline.commands.len() - 1;
+        let mut stdout_target = false;
+        let mut stderr_target = false;
         for (index, command) in pipeline.commands.iter().enumerate() {
             if index != last && !command.redirects.is_empty() {
                 return None;
@@ -1193,17 +1197,25 @@ impl Registry {
                     return None;
                 }
                 let redirect = &command.redirects[0];
-                if redirect.fd != 1
-                    || !matches!(redirect.op, RedirectOp::Write | RedirectOp::Append)
-                {
+                if !matches!(redirect.op, RedirectOp::Write | RedirectOp::Append) {
                     return None;
+                }
+                match redirect.fd {
+                    1 => stdout_target = true,
+                    2 => stderr_target = true,
+                    _ => return None,
                 }
             }
         }
         let plan = RedirectPlan::build(&pipeline.commands[last].redirects, sandbox).ok()?;
         let (stdout, stderr) = plan.open_outputs().ok()?;
-        drop(stderr);
-        let stdout = stdout?;
+        let (stdout, stderr) = if stdout_target {
+            (Some(stdout?), None)
+        } else if stderr_target {
+            (None, Some(stderr?))
+        } else {
+            return None;
+        };
         let mut expanded = Vec::with_capacity(pipeline.commands.len());
         for command in &pipeline.commands {
             let command = self.expand_command(command, session, sandbox).ok()?;
@@ -1219,7 +1231,7 @@ impl Registry {
             }
             expanded.push(command);
         }
-        Some((expanded, Some(stdout)))
+        Some((expanded, stdout, stderr))
     }
 
     fn exec_native_inherit(
@@ -1229,8 +1241,10 @@ impl Registry {
         session: &mut Session,
         sandbox: &Sandbox,
         stdout_file: Option<File>,
+        stderr_file: Option<File>,
     ) -> Result<u32, ShellError> {
         let mut stdout_file = stdout_file;
+        let mut stderr_file = stderr_file;
         use std::io::Write;
 
         let last = commands.len() - 1;
@@ -1251,7 +1265,14 @@ impl Registry {
             } else {
                 Stdio::piped()
             });
-            child_command.stderr(Stdio::inherit());
+            child_command.stderr(if index == last {
+                match stderr_file.take() {
+                    Some(file) => Stdio::from(file),
+                    None => Stdio::inherit(),
+                }
+            } else {
+                Stdio::inherit()
+            });
             let mut child = child_command.spawn().map_err(|err| {
                 ShellError::Expansion(format!("{}: {err}", commands[index].argv[0]))
             })?;
