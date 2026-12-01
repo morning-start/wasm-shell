@@ -44,6 +44,14 @@ fn double_bracket_conditions() {
     let registry = registry(&dir);
 
     let output = registry
+        .run_line("X=1; [[ -v X ]] && echo set-ok; [[ -v NOPE ]] || echo unset-ok", &[])
+        .expect("run");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "set-ok\nunset-ok\n"
+    );
+
+    let output = registry
         .run_line("[[ foo == foo ]] && echo str-ok", &[])
         .expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "str-ok\n");

@@ -796,7 +796,12 @@ fn rewrite_conditionals(line: &str) -> String {
                 inner.push(c);
                 i += 1;
             }
-            out.push_str(&inner.replace("&&", "-a").replace("||", "-o"));
+            let trimmed = inner.trim();
+            if let Some(name) = trimmed.strip_prefix("-v ") {
+                out.push_str(&format!("-n \"${{{}+x}}\"", name.trim()));
+            } else {
+                out.push_str(&inner.replace("&&", "-a").replace("||", "-o"));
+            }
             continue;
         }
         out.push(ch);
