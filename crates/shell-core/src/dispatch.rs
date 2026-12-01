@@ -1024,6 +1024,8 @@ impl Registry {
                 self.command_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("local") {
                 local_builtin(&expanded.argv[1..], session)
+            } else if expanded.argv.first().map(String::as_str) == Some("unset") {
+                unset_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("[[") {
                 let mut args: Vec<String> = expanded.argv[1..].to_vec();
                 if args.last().map(String::as_str) != Some("]]") {
@@ -2570,6 +2572,34 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
         };
     }
     session.traps.insert(signal, argv[1].clone());
+    CommandOutput {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exit_code: 0,
+    }
+}
+
+fn unset_builtin(args: &[String], session: &mut Session) -> CommandOutput {
+    let mut functions = false;
+    for arg in args {
+        match arg.as_str() {
+            "-f" => {
+                functions = true;
+                continue;
+            }
+            "-v" => {
+                functions = false;
+                continue;
+            }
+            _ => {}
+        }
+        if functions {
+            session.functions.remove(arg);
+        } else {
+            session.vars.remove(arg);
+            session.exports.remove(arg);
+        }
+    }
     CommandOutput {
         stdout: Vec::new(),
         stderr: Vec::new(),

@@ -76,3 +76,15 @@ fn local_restores_outer_variable() {
     assert!(stdout.contains("out:outer"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn unset_variable_and_function() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-unset-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir);
+    let output = registry
+        .run_line("X=1; unset X; echo [$X]; f() { echo hi; }; unset -f f; f", &[])
+        .expect("run");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("[]"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("command not found"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
