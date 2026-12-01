@@ -42,5 +42,18 @@ fn streamed_native_redirect_writes_file() {
     let text = std::fs::read_to_string(dir.join("both.txt")).expect("both.txt");
     assert!(text.contains("both"), "{text}");
 
+    std::fs::write(dir.join("input.txt"), "hi\nbye\n").expect("input");
+    let code = registry
+        .run_line_streaming(
+            "cmd /C findstr hi < input.txt > filtered.txt",
+            &[],
+            &mut session,
+        )
+        .expect("run");
+    assert_eq!(code, 0);
+    let text = std::fs::read_to_string(dir.join("filtered.txt")).expect("filtered");
+    assert!(text.contains("hi"), "{text}");
+    assert!(!text.contains("bye"), "{text}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1156,8 +1156,24 @@ impl Registry {
                     .with_cwd(&session.cwd)
                     .map_err(|err| ShellError::Expansion(err.to_string()))?;
                 if let Some(commands) = self.streamable_native(pipeline, session, &sandbox) {
-                    let code =
-                        self.exec_native_inherit(&commands, stdin, session, &sandbox, None, None)?;
+                    let code = self.exec_native_inherit(
+                        &commands, stdin, session, &sandbox, None, None, None,
+                    )?;
+                    session.last_status = code;
+                    return Ok(code);
+                }
+                if let Some((commands, input, output)) =
+                    self.streamable_native_read_redirect(pipeline, session, &sandbox)
+                {
+                    let code = self.exec_native_inherit(
+                        &commands,
+                        stdin,
+                        session,
+                        &sandbox,
+                        Some(input),
+                        Some(output),
+                        None,
+                    )?;
                     session.last_status = code;
                     return Ok(code);
                 }
@@ -1165,7 +1181,7 @@ impl Registry {
                     self.streamable_native_redirected(pipeline, session, &sandbox)
                 {
                     let code = self.exec_native_inherit(
-                        &commands, stdin, session, &sandbox, stdout, stderr,
+                        &commands, stdin, session, &sandbox, None, stdout, stderr,
                     )?;
                     session.last_status = code;
                     return Ok(code);
@@ -1176,6 +1192,53 @@ impl Registry {
         let _ = std::io::stdout().write_all(&output.stdout);
         let _ = std::io::stderr().write_all(&output.stderr);
         Ok(output.exit_code)
+    }
+
+    fn streamable_native_read_redirect(
+        &self,
+        pipeline: &Pipeline,
+        session: &Session,
+        sandbox: &Sandbox,
+    ) -> Option<(Vec<SimpleCommand>, File, File)> {
+        if pipeline.commands.is_empty() {
+            return None;
+        }
+        let last = pipeline.commands.len() - 1;
+        for (index, command) in pipeline.commands.iter().enumerate() {
+            if index != last && !command.redirects.is_empty() {
+                return None;
+            }
+        }
+        let redirects = &pipeline.commands[last].redirects;
+        if redirects.len() != 2 {
+            return None;
+        }
+        let read = redirects
+            .iter()
+            .find(|redirect| redirect.fd == 0 && redirect.op == RedirectOp::Read)?;
+        let write = redirects.iter().find(|redirect| {
+            redirect.fd == 1 && matches!(redirect.op, RedirectOp::Write | RedirectOp::Append)
+        })?;
+        let input_path = sandbox.resolve_host(&read.target, false).ok()?;
+        let output_path = sandbox.resolve_host(&write.target, true).ok()?;
+        let input = File::open(input_path).ok()?;
+        let output = open_output(&output_path, write.op == RedirectOp::Append).ok()?;
+        let mut expanded = Vec::with_capacity(pipeline.commands.len());
+        for command in &pipeline.commands {
+            let command = self.expand_command(command, session, sandbox).ok()?;
+            if command.argv.is_empty() {
+                return None;
+            }
+            let name = command.argv[0].as_str();
+            if is_shell_builtin_name(name)
+                || session.functions.contains_key(name)
+                || self.resolve(name).is_some()
+            {
+                return None;
+            }
+            expanded.push(command);
+        }
+        Some((expanded, input, output))
     }
 
     fn streamable_native_redirected(
@@ -1260,9 +1323,11 @@ impl Registry {
         stdin: &[u8],
         session: &mut Session,
         sandbox: &Sandbox,
+        stdin_file: Option<File>,
         stdout_file: Option<File>,
         stderr_file: Option<File>,
     ) -> Result<u32, ShellError> {
+        let mut stdin_file = stdin_file;
         let mut stdout_file = stdout_file;
         let mut stderr_file = stderr_file;
         use std::io::Write;
@@ -1273,7 +1338,10 @@ impl Registry {
         for (index, command) in commands.iter().enumerate() {
             let mut child_command = self.native_command(&command.argv, sandbox, &session.exports);
             child_command.stdin(if index == 0 {
-                Stdio::piped()
+                match stdin_file.take() {
+                    Some(file) => Stdio::from(file),
+                    None => Stdio::piped(),
+                }
             } else {
                 Stdio::from(previous.take().expect("previous stdout"))
             });
