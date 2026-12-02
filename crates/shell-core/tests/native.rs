@@ -229,3 +229,29 @@ fn sandbox_mode_denies_external_commands() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn native_children_do_not_inherit_the_host_environment() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-envleak-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let native = registry(&dir, true);
+
+    // A variable the host has but the session never exported must not reach
+    // the child: cmd.exe echoes %NAME% verbatim when it is unset.
+    unsafe { std::env::set_var("WASM_LEAK_PROBE", "should-not-appear") };
+    let output = native
+        .run_line("cmd /C echo [%WASM_LEAK_PROBE%]", &[])
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("should-not-appear"), "{stdout}");
+    assert!(stdout.contains("[%WASM_LEAK_PROBE%]"), "{stdout}");
+
+    // An exported session variable still reaches the child.
+    let output = native
+        .run_line("export WASM_SENT=on; cmd /C echo [%WASM_SENT%]", &[])
+        .expect("run");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("[on]"));
+
+    unsafe { std::env::remove_var("WASM_LEAK_PROBE") };
+    let _ = std::fs::remove_dir_all(&dir);
+}

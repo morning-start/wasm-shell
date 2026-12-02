@@ -750,7 +750,28 @@ impl Registry {
             command.args(&argv[1..]);
             command
         };
-        command.current_dir(&sandbox.cwd_mount().host).envs(env);
+        // Native children inherit nothing by accident: the host environment
+        // is not passed through, only what the session exported. Forwarding
+        // every variable leaks credentials into every child process.
+        command.env_clear();
+        command.envs(env);
+        // Windows needs a few variables to find DLLs and the system directory;
+        // without them cmd.exe and powershell fail in surprising ways.
+        for passthrough in [
+            "SystemRoot",
+            "SystemDrive",
+            "windir",
+            "TEMP",
+            "TMP",
+            "PATHEXT",
+            "COMSPEC",
+            "PATH",
+        ] {
+            if let Ok(value) = std::env::var(passthrough) {
+                command.env(passthrough, value);
+            }
+        }
+        command.current_dir(&sandbox.cwd_mount().host);
         command
     }
 
