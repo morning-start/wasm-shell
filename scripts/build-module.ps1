@@ -90,7 +90,7 @@ try {
 
     $out = Join-Path $moduleDir "$Name.component.wasm"
     Write-Host ""
-    Write-Host "built $out (($(Get-Item $out).Length) bytes)"
+    Write-Host "built $out ($((Get-Item $out).Length) bytes)"
 
     # Keep capabilities.json digest in step with the bytes we just produced:
     # a stale digest makes the module disappear from the agent tool table.
