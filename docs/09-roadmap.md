@@ -100,7 +100,8 @@
 - Shell 侧 `install` 命令与模块更新策略；
 - 负向安全测试（无权限下读文件/联网必须失败）。
 
-**决策点 G2**：sidecar 清单是否够用，还是需要嵌入组件 custom section？签名是否进入本阶段？
+**决策点 G2（已决）**：清单嵌入组件 custom section，**嵌入优先、sidecar 回退**；签名不进本阶段。
+详见 [ADR-0062](adr/0062-capabilities-embedding.md)。
 
 ## 阶段三
 
@@ -108,7 +109,7 @@
 - ~~流式 I/O（评估 WASI 0.3）~~ → **已决策：不绑 WASI 0.3**（[ADR-0061](adr/0061-wasm-streaming.md)）；原生段已真流式，wasm 段保持整块契约
 - 模块库扩展与体积治理 → **已建基线**（[11](11-module-size.md)：grep 206 KB，其中 114 KB 是 regexp Unicode 表，已设预算守护）
 - 性能基线 → **已建立并优化**（[10](10-performance.md)：wasm 每命令 32 ms → 1.9 ms，因组件解码被缓存）
-- 从 sidecar 迁移到 ACT 嵌入/签名模型的评估。
+- 从 sidecar 迁移到嵌入/签名模型的评估 → **嵌入已实现并优先**（[ADR-0062](adr/0062-capabilities-embedding.md)，代价 136 B）；签名后置
 
 **决策点 G3（已决）**：WASI 0.3 是否已足够成熟，值得把流式 I/O 绑上去？
 → **否**。wasmtime 51 的 `wasmtime-wasi` 已有 `p3` feature（`component-model-async` + `component-model-bytes`），

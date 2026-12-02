@@ -141,7 +141,7 @@ Agent 请求调用 tool X
 ## 待定问题
 
 1. 一个组件同时导出 `command` 与 `tool` 时，world 是合并还是并列？倾向：保持两个独立 world，模块同时导出两个接口。
-2. `capabilities.json` 放 sidecar 还是组件 custom section？sidecar 工具链要求最低，嵌入更防篡改；阶段二先用 sidecar，阶段三评估嵌入+签名。
+2. ~~`capabilities.json` 放 sidecar 还是组件 custom section？~~ **已决**（[ADR-0062](0062-capabilities-embedding.md)）：两者都支持，**嵌入优先**（`load_any`），嵌入代价约 136 字节；签名仍后置。
 3. 工具描述符是否带版本号与弃用标记？倾向带，便于 Agent 宿主做迁移。
 4. 输出注入防护（转义/截断）放在宿主还是调用方？倾向宿主统一处理。
 
