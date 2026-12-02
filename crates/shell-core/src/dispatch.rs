@@ -282,6 +282,9 @@ pub struct Registry {
     sandbox: Sandbox,
     entries: BTreeMap<String, PathBuf>,
     native: bool,
+    /// Decoded components, keyed by command name. `Component` clones are cheap
+    /// (an Arc inside), so handing out a clone per call costs nothing.
+    module_cache: std::sync::Arc<std::sync::Mutex<BTreeMap<String, Module>>>,
     #[cfg(windows)]
     job: Option<crate::job::JobObject>,
 }
@@ -322,6 +325,7 @@ impl Registry {
             sandbox,
             entries,
             native: false,
+            module_cache: std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new())),
             #[cfg(windows)]
             job: crate::job::JobObject::new(),
         })
@@ -404,6 +408,26 @@ impl Registry {
             stderr: stderr.into_bytes(),
             exit_code,
         })
+    }
+
+    /// Decode a component once and remember it. Keyed by command name, so
+    /// replacing a module on disk needs a fresh registry.
+    fn load_cached(&self, name: &str, path: &Path) -> anyhow::Result<Module> {
+        if let Some(module) = self
+            .module_cache
+            .lock()
+            .expect("module cache")
+            .get(name)
+            .cloned()
+        {
+            return Ok(module);
+        }
+        let module = Module::load(&self.engine, path)?;
+        self.module_cache
+            .lock()
+            .expect("module cache")
+            .insert(name.to_string(), module.clone());
+        Ok(module)
     }
 
     pub fn commands(&self) -> impl Iterator<Item = &str> {
@@ -588,10 +612,15 @@ impl Registry {
             return Err(ShellError::NotFound(name.clone()));
         };
 
-        let module = Module::load(&self.engine, path).map_err(|source| ShellError::Module {
-            command: name.clone(),
-            source,
-        })?;
+        // Decoding a component costs ~26 ms; the call itself is under 1 ms.
+        // Cache the decoded component so repeated commands in one session do
+        // not pay for it twice.
+        let module = self
+            .load_cached(name, path)
+            .map_err(|source| ShellError::Module {
+                command: name.clone(),
+                source,
+            })?;
 
         let output = module
             .exec(&self.engine, &command.argv, &stdin, sandbox)

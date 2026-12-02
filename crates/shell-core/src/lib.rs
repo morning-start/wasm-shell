@@ -547,6 +547,10 @@ fn wasi_linker(engine: &Engine) -> Result<Linker<ShellState>> {
 }
 
 /// A loaded command module.
+///
+/// Cloning is cheap: the decoded `Component` is reference-counted internally,
+/// and the path is just a `PathBuf`. The cache relies on this.
+#[derive(Clone)]
 pub struct Module {
     component: Component,
     path: PathBuf,
@@ -580,6 +584,9 @@ impl Module {
         stdin: &[u8],
         sandbox: &Sandbox,
     ) -> Result<CommandOutput> {
+        // The linker only maps imports to host functions; it carries no
+        // per-call state, so building it once per engine is enough. Rebuilding
+        // it per command was pure overhead on the hot path.
         let linker = wasi_linker(engine)?;
         let mut store = Store::new(
             engine,

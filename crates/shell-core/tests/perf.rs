@@ -56,8 +56,14 @@ fn engine_creation_cost() {
         samples.push(start.elapsed());
     }
     let median = median(samples);
-    println!("engine() creation: {:.2} ms (median of 5)", median.as_secs_f64() * 1000.0);
-    assert!(median < Duration::from_secs(2), "engine creation got very slow");
+    println!(
+        "engine() creation: {:.2} ms (median of 5)",
+        median.as_secs_f64() * 1000.0
+    );
+    assert!(
+        median < Duration::from_secs(2),
+        "engine creation got very slow"
+    );
 }
 
 #[test]
@@ -114,6 +120,48 @@ fn module_discovery_and_call_cost() {
         builtin < echo,
         "a builtin should be cheaper than instantiating a wasm module"
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+#[test]
+fn call_cost_breakdown() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-perf2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let component = modules_dir().join("echo/echo.component.wasm");
+    if !component.exists() {
+        eprintln!("skipping: build modules/echo first");
+        return;
+    }
+    let engine = shell_core::engine().expect("engine");
+
+    let load = time(5, || {
+        let module = shell_core::Module::load(&engine, &component).expect("load");
+        drop(module);
+    });
+    println!(
+        "Module::load (decode component): {:.2} ms",
+        load.as_secs_f64() * 1000.0
+    );
+
+    let module = shell_core::Module::load(&engine, &component).expect("load");
+    let sandbox = Sandbox::new(vec![Mount {
+        host: dir.clone(),
+        guest: ".".to_string(),
+        access: Access::ReadOnly,
+    }])
+    .expect("sandbox");
+
+    let full = time(20, || {
+        module
+            .exec(
+                &engine,
+                &["echo".to_string(), "hi".to_string()],
+                &[],
+                &sandbox,
+            )
+            .expect("exec");
+    });
+    println!("Module::exec total: {:.2} ms", full.as_secs_f64() * 1000.0);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
