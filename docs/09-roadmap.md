@@ -1,6 +1,6 @@
 # 路线图
 
-> 状态：草案 v0.2 · 最后更新：2026-12-02
+> 状态：草案 v0.3 · 最后更新：2026-12-03
 >
 > 时间与成本是规划假设，不是承诺；每个阶段结束设一个"继续/调整"的决策点。
 
@@ -105,7 +105,7 @@
 
 ## 阶段三
 
-- `TaskScope` 合成进程树：`&`、`wait`、`jobs`、受限 `kill`；
+- `TaskScope` 合成进程树：`&`、`wait`、`jobs`、受限 `kill` → **✅ 已实现（限原生命令）**：`jobs` 显示 `[1] Running`/`[1] Done`，`wait` 按 PID 或 `-n` 等待；**wasm 模块不能后台执行**（`background: echo: only native commands are supported`），因为模块调用是同步的，没有可挂起的执行上下文
 - ~~流式 I/O（评估 WASI 0.3）~~ → **已决策：不绑 WASI 0.3**（[ADR-0061](adr/0061-wasm-streaming.md)）；原生段已真流式，wasm 段保持整块契约
 - 模块库扩展与体积治理 → **已建基线**（[11](11-module-size.md)：grep 206 KB，其中 114 KB 是 regexp Unicode 表，已设预算守护）
 - 性能基线 → **已建立并优化**（[10](10-performance.md)：wasm 每命令 32 ms → 1.9 ms，因组件解码被缓存）
