@@ -110,3 +110,32 @@ fn double_bracket_conditions() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn random_and_seconds_are_dynamic() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-dyn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let registry = registry(&dir);
+    let mut session = shell_core::Session::new(&shell_core::Vars::default());
+
+    let output = registry
+        .run_line_in_session("echo $RANDOM $RANDOM", &[], &mut session)
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let values: Vec<&str> = stdout.split_whitespace().collect();
+    assert_eq!(values.len(), 2, "{stdout}");
+    for value in &values {
+        let number: u32 = value.parse().expect("numeric RANDOM");
+        assert!(number < 32768, "{value}");
+    }
+
+    let output = registry
+        .run_line_in_session("echo $SECONDS", &[], &mut session)
+        .expect("run");
+    let seconds: u32 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .expect("numeric SECONDS");
+    assert!(seconds < 5, "{seconds}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

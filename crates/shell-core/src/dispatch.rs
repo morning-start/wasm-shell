@@ -98,6 +98,10 @@ pub struct Session {
     pub nullglob: bool,
     pub dotglob: bool,
     pub failglob: bool,
+    /// Seed for the RANDOM pseudo-random stream.
+    pub rng: u64,
+    /// Monotonic start instant used by SECONDS.
+    pub started: std::time::Instant,
 }
 
 pub struct Job {
@@ -130,7 +134,36 @@ impl Session {
             nullglob: false,
             dotglob: false,
             failglob: false,
+            rng: seed_rng(),
+            started: std::time::Instant::now(),
         }
+    }
+
+    /// Refresh RANDOM and SECONDS before expanding one command, so shell
+    /// code sees a new value on each expansion like Bash does.
+    pub fn refresh_dynamic_vars(&mut self) {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        self.vars.set("RANDOM", (x % 32768).to_string());
+        self.vars
+            .set("SECONDS", self.started.elapsed().as_secs().to_string());
+    }
+}
+
+fn seed_rng() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let pid = std::process::id() as u64;
+    let seed = nanos ^ pid.wrapping_mul(0x2545_F491_4F6C_DD1D);
+    if seed == 0 {
+        0x9E37_79B9_7F4A_7C15
+    } else {
+        seed
     }
 }
 
@@ -1692,6 +1725,7 @@ impl Registry {
 
         for (index, item) in items.iter().enumerate() {
             if should_run {
+                session.refresh_dynamic_vars();
                 if item.op == ListOp::Background {
                     let output = self.exec_background(&item.command, session)?;
                     stdout.extend_from_slice(&output.stdout);
