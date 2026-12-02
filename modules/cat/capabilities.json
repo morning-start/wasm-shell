@@ -1,6 +1,7 @@
 {
   "name": "cat",
   "version": "0.2.0",
+  "digest": "sha256:4d9b64165ea9e2a78e89b515c053a56d16104d20fc185c7ce3cb07fd60ae4a57",
   "permissions": {
     "fs": { "read": ["."], "write": [] },
     "env": [],

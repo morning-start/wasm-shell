@@ -213,3 +213,62 @@ fn tool_set_keeps_declared_capabilities() {
     assert_eq!(caps.name, "cat");
     assert_eq!(caps.read, vec![".".to_string()]);
 }
+#[test]
+fn sha256_matches_known_vectors() {
+    // FIPS 180-2 published digests.
+    assert_eq!(
+        shell_core::agent::sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        shell_core::agent::sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        shell_core::agent::sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+}
+
+#[test]
+fn file_digest_matches_content() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-digest-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("payload.bin");
+    std::fs::write(&path, b"abc").expect("write");
+    assert_eq!(
+        shell_core::agent::file_digest(&path).expect("digest"),
+        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+#[test]
+fn digest_mismatch_refuses_the_sidecar() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-mismatch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let component = dir.join("thing.component.wasm");
+    std::fs::write(&component, b"not really wasm").expect("write");
+    let sidecar = dir.join("capabilities.json");
+    std::fs::write(
+        &sidecar,
+        r#"{"name":"thing","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}"#,
+    )
+    .expect("write sidecar");
+
+    let err = shell_core::Capabilities::load(&component).expect_err("must refuse");
+    assert!(err.to_string().contains("digest mismatch"), "{err}");
+
+    // A digest that matches the bytes is accepted.
+    let actual = shell_core::agent::file_digest(&component).expect("digest");
+    std::fs::write(
+        &sidecar,
+        format!("{{\"name\":\"thing\",\"digest\":\"{actual}\"}}"),
+    )
+    .expect("rewrite sidecar");
+    let caps = shell_core::Capabilities::load(&component)
+        .expect("load")
+        .expect("present");
+    assert_eq!(caps.digest.as_deref(), Some(actual.as_str()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

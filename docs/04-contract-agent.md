@@ -133,7 +133,8 @@ Agent 请求调用 tool X
 - CLI 演示：`shell-cli --agent-list`、`echo '{"args":["hi"]}' | shell-cli --agent-call echo -`；
 - 测试 `tests/agent_tool.rs` 覆盖默认拒绝、批准后执行、未知工具、沙箱越界、输入校验；
 - `capabilities.json` 已实现（[ADR-0056](adr/0056-capabilities.md)）：只做**收窄**，未知字段报错，未申请文件系统即无挂载；
-- `modules/cat/capabilities.json` 是第一个真实 sidecar。
+- `modules/cat/capabilities.json` 是第一个真实 sidecar；
+- sidecar 可声明 `digest`，不匹配则模块**不从 Agent 工具表中暴露**（[ADR-0057](adr/0057-capability-digest.md)）。
 
 ## 待定问题
 
