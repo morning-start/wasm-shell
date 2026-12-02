@@ -1,6 +1,6 @@
 # 文档地图
 
-> 状态：生效 v0.1 · 最后更新：2026-11-28 · 维护者：项目负责人
+> 状态：生效 v0.2 · 最后更新：2026-12-02 · 维护者：项目负责人
 >
 > 冲突处理原则：**行为以代码为准，契约以 wit/ 为准**。文档与二者不一致时，先改文档；若确属设计变更，补一篇 ADR，不改写历史文档。
 
@@ -48,6 +48,11 @@
 | ADR-0005 | [adr/0005-wasi-02-baseline.md](adr/0005-wasi-02-baseline.md) | WASI 0.2 为基线，0.3 不绑 | 生效 | — |
 | ADR-0006 | [adr/0006-task-scope.md](adr/0006-task-scope.md) | 作业控制用 TaskScope 合成进程 | 草案 | 三 |
 | ADR-0007 | [adr/0007-windows-platform-layer.md](adr/0007-windows-platform-layer.md) | Windows 差异由宿主平台层吸收 | 草案 | 一 |
+| ADR-0050 | [adr/0050-mixed-sink.md](adr/0050-mixed-sink.md) | 混合管道最后一级原生命令直通终端 | 生效 | 三 |
+| ADR-0051 | [adr/0051-pipeline-stdin.md](adr/0051-pipeline-stdin.md) | 管道 stdin 由后台线程写入，避免大输入死锁 | 生效 | 三 |
+| ADR-0052 | [adr/0052-ps1.md](adr/0052-ps1.md) | REPL 提示符读 `PS1`/`PS2` 并展开转义 | 生效 | 一 |
+| ADR-0053 | [adr/0053-dynamic-vars.md](adr/0053-dynamic-vars.md) | `RANDOM`/`SECONDS` 每条命令刷新 | 生效 | 一 |
+| ADR-0054 | [adr/0054-sandbox-denial.md](adr/0054-sandbox-denial.md) | 沙箱模式对外部命令返回 126，不静默回退原生 | 生效 | 一 |
 
 ## 文档约定
 
@@ -72,6 +77,6 @@
 ## 当前实现状态
 
 - 里程碑 1 完成：WIT → MoonBit 绑定 → Wasm 组件 → Wasmtime 加载调用，`cat` 端到端跑通。
-- 里程碑 2 进行中：契约 v0.2（stdin + 字节输出）、管道执行、注册表调度、`cat`/`echo`/`ls`/`grep`、WASI 多挂载 preopen（`--allow-dir`/`--write`）、重定向与写权限、变量展开/赋值/`$?`/`--env`、`;`/`&&`/`||` 列表（含找不到命令继续）、glob、控制流、脚本入口、命令替换与 field splitting 子集、重定向顺序、REPL/位置参数、`/dev/null`、CI 矩阵、REPL 续行、bash 差分与 `$#`/`$@`、逻辑 cwd `cd`/`pwd`、`break`/`continue`、`case`、`set -e`/`-u`、长路径、`/tmp` 映射、函数、`return`、`pipefail`、here-doc，93 个测试通过。
-- 尚未支持：逐段 IFS field splitting、函数、`case`、`break`/`continue`、后台 `&`、REPL、Agent 契约、TaskScope——遇到时明确报错。
+- 里程碑 2 进行中：契约 v0.2（stdin + 字节输出）、`cat`/`echo`/`ls`/`grep` 模块、WASI 多挂载 preopen、重定向与写权限、变量/命令替换与展开操作符、控制流、函数与 `local`、数组、算术、`[[ ]]`、`trap`、作业控制（`&`/`jobs`/`wait`/`kill`/`disown`）、原生 PATH 执行与流式管道、REPL（历史/补全/续行/`PS1`）、Windows 长路径与 Job Object；截至 2026-12-02，129 个 shell-core 测试与 6 个 CLI 测试通过。
+- 尚未支持：完整 IFS field splitting、关联数组、真实信号投递、`fg`/`bg`/`coproc`、进程替换、Agent 契约与 OCI 安装——遇到时明确报错（见 [05](05-compatibility.md)）。
 - 现状细节以 [../README.md](../README.md) 与 [09-roadmap.md](09-roadmap.md) 为准。

@@ -33,8 +33,17 @@ fn native_process_and_sandbox_gate() {
 
     let sandboxed = registry(&dir, false);
     let output = sandboxed.run_line("cmd /C echo no", &[]).expect("run");
-    assert_eq!(output.exit_code, 127);
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not found"));
+    assert_eq!(output.exit_code, 126);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("permission denied: native execution is disabled"),
+        "{stderr}"
+    );
+
+    // A wasm module and a shell builtin must still resolve in sandbox mode.
+    let output = sandboxed.run_line("echo still-here", &[]).expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("still-here"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -70,7 +79,9 @@ fn exported_variables_reach_native_children() {
     let output = sandboxed
         .run_line("export WASM_TEST=hello; cmd /C echo %WASM_TEST%", &[])
         .expect("run");
-    assert_eq!(output.exit_code, 127);
+    assert_eq!(output.exit_code, 126);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("permission denied"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("hello"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 #[cfg(windows)]
@@ -153,7 +164,9 @@ fn type_reports_native_and_builtin() {
     let dir = std::env::temp_dir().join(format!("wasm-shell-type-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let native = registry(&dir, true);
-    let output = native.run_line("type cmd; type echo; type nope", &[]).expect("run");
+    let output = native
+        .run_line("type cmd; type echo; type nope", &[])
+        .expect("run");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("cmd is"), "{stdout}");
     assert!(stdout.contains("echo is"), "{stdout}");
@@ -192,5 +205,27 @@ fn pipeline_stdin_larger_than_pipe_buffer() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stdout.len() > 100_000, "{}", output.stdout.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+#[cfg(windows)]
+#[test]
+fn sandbox_mode_denies_external_commands() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-deny-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let sandboxed = registry(&dir, false);
+
+    let output = sandboxed.run_line("cmd /C echo nope", &[]).expect("run");
+    assert_eq!(output.exit_code, 126);
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("permission denied: native execution is disabled"),
+        "{:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Builtins and wasm modules are unaffected by the native veto.
+    let output = sandboxed.run_line("echo builtin-ok", &[]).expect("run");
+    assert_eq!(output.exit_code, 0);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

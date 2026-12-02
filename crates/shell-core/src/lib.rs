@@ -13,10 +13,10 @@ use wasmtime::{Engine, Store};
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 pub mod dispatch;
-#[cfg(windows)]
-pub mod job;
 pub mod expand;
 pub mod interrupt;
+#[cfg(windows)]
+pub mod job;
 pub mod parse;
 
 wasmtime::component::bindgen!({

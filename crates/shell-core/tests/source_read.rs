@@ -20,11 +20,7 @@ fn registry(root: &std::path::Path) -> shell_core::Registry {
 fn source_runs_in_current_session_with_args() {
     let dir = std::env::temp_dir().join(format!("wasm-shell-source-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(
-        dir.join("script.sh"),
-        "X=from-source\necho \"arg:$1:$2\"\n",
-    )
-    .expect("write");
+    std::fs::write(dir.join("script.sh"), "X=from-source\necho \"arg:$1:$2\"\n").expect("write");
     std::fs::write(
         dir.join("shift.sh"),
         "echo \"before:$1:$2\"\nshift\necho \"after:$1\"\nshift 5\necho \"bad=$?\"\n",
@@ -82,9 +78,7 @@ fn read_assigns_fields_and_reports_eof() {
     assert_eq!(output.exit_code, 0);
     assert!(String::from_utf8_lossy(&output.stdout).contains("[abc]"));
 
-    let output = registry
-        .run_line("read -t 1 X", b"")
-        .expect("run");
+    let output = registry.run_line("read -t 1 X", b"").expect("run");
     assert_eq!(output.exit_code, 2);
     assert!(String::from_utf8_lossy(&output.stderr).contains("-t is not supported"));
 

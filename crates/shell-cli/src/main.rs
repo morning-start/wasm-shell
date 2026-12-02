@@ -182,11 +182,7 @@ fn run(cli: Cli) -> Result<u8> {
     }
     let sandbox = Sandbox::new(mounts)?;
     let vars = Vars::from_pairs(cli.env.iter().cloned());
-    let job_limits = (
-        cli.job_memory_mb,
-        cli.job_processes,
-        cli.job_cpu_percent,
-    );
+    let job_limits = (cli.job_memory_mb, cli.job_processes, cli.job_cpu_percent);
 
     match cli.mode {
         Mode::Component { path, args } => {
@@ -304,14 +300,16 @@ fn run(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Mode::List => {
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
+            let registry =
+                Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             for command in registry.commands() {
                 println!("{command}");
             }
             Ok(0)
         }
         Mode::Command(line) => {
-            let registry = Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
+            let registry =
+                Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
             match registry.run_line_with(&line, &[], &vars) {
                 Ok(output) => {
                     write_output(&output)?;
@@ -383,7 +381,9 @@ fn render_prompt(raw: &str, session: &Session) -> String {
         match ch {
             '\\' => match chars.next() {
                 Some('u') => out.push_str(session.vars.get("USER").unwrap_or("user")),
-                Some('h') => out.push_str(&std::env::var("COMPUTERNAME").unwrap_or_else(|_| "host".to_string())),
+                Some('h') => out.push_str(
+                    &std::env::var("COMPUTERNAME").unwrap_or_else(|_| "host".to_string()),
+                ),
                 Some('w') => out.push_str(&session.cwd),
                 Some('W') => out.push_str(
                     session
@@ -392,7 +392,11 @@ fn render_prompt(raw: &str, session: &Session) -> String {
                         .find(|part| !part.is_empty())
                         .unwrap_or("/"),
                 ),
-                Some('$') => out.push(if session.vars.get("USER").is_some() { '$' } else { '#' }),
+                Some('$') => out.push(if session.vars.get("USER").is_some() {
+                    '$'
+                } else {
+                    '#'
+                }),
                 Some('n') => out.push('\n'),
                 Some('\\') => out.push('\\'),
                 Some(other) => {
@@ -433,10 +437,7 @@ fn render_prompt(raw: &str, session: &Session) -> String {
     out
 }
 
-fn configure_job(
-    registry: Registry,
-    limits: (Option<u64>, Option<u32>, Option<u32>),
-) -> Registry {
+fn configure_job(registry: Registry, limits: (Option<u64>, Option<u32>, Option<u32>)) -> Registry {
     #[cfg(windows)]
     {
         if limits.0.is_some() || limits.1.is_some() || limits.2.is_some() {
@@ -515,17 +516,12 @@ mod tests {
 
     #[test]
     fn expands_prompt_escapes() {
-        let mut session = Session::new(&Vars::from_pairs([
-            ("USER", "ada"),
-            ("PROJ", "wasm-shell"),
-        ]));
+        let mut session =
+            Session::new(&Vars::from_pairs([("USER", "ada"), ("PROJ", "wasm-shell")]));
         session.cwd = "/a/b".to_string();
         assert_eq!(render_prompt("\\u@\\W$ ", &session), "ada@b$ ");
         assert_eq!(render_prompt("\\w> ", &session), "/a/b> ");
-        assert_eq!(
-            render_prompt("$PROJ/${USER} ", &session),
-            "wasm-shell/ada "
-        );
+        assert_eq!(render_prompt("$PROJ/${USER} ", &session), "wasm-shell/ada ");
         assert_eq!(render_prompt("${MISSING}x ", &session), "x ");
         assert_eq!(render_prompt("100% ", &session), "100% ");
     }
@@ -670,7 +666,8 @@ mod completion_tests {
     #[test]
     fn completes_first_command_word() {
         let commands = vec!["cat".to_string(), "echo".to_string(), "export".to_string()];
-        let (start, matches) = complete_line(&commands, Path::new("."), Path::new("."), &[], "e", 1);
+        let (start, matches) =
+            complete_line(&commands, Path::new("."), Path::new("."), &[], "e", 1);
         assert_eq!(start, 0);
         assert_eq!(matches, vec!["echo".to_string(), "export".to_string()]);
     }
@@ -698,11 +695,25 @@ mod completion_tests {
     fn completes_variables() {
         let commands = vec!["echo".to_string()];
         let vars = vec!["FOO".to_string(), "FOBAR".to_string()];
-        let (start, matches) = complete_line(&commands, Path::new("."), Path::new("."), &vars, "echo $FO", 8);
+        let (start, matches) = complete_line(
+            &commands,
+            Path::new("."),
+            Path::new("."),
+            &vars,
+            "echo $FO",
+            8,
+        );
         assert_eq!(start, 5);
         assert_eq!(matches, vec!["$FOBAR".to_string(), "$FOO".to_string()]);
 
-        let (_, matches) = complete_line(&commands, Path::new("."), Path::new("."), &vars, "echo ${FOO", 10);
+        let (_, matches) = complete_line(
+            &commands,
+            Path::new("."),
+            Path::new("."),
+            &vars,
+            "echo ${FOO",
+            10,
+        );
         assert_eq!(matches, vec!["${FOO}".to_string()]);
     }
 

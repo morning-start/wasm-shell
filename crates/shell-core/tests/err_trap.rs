@@ -35,12 +35,18 @@ fn err_trap_runs_on_failure_but_not_in_conditions() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("err-trap"));
 
     let output = registry
-        .run_line("trap 'echo err-trap' ERR; if false; then echo no; fi; echo done", &[])
+        .run_line(
+            "trap 'echo err-trap' ERR; if false; then echo no; fi; echo done",
+            &[],
+        )
         .expect("run");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("err-trap"));
 
     let output = registry
-        .run_line("trap 'echo err-trap' ERR; trap - ERR; false; echo after", &[])
+        .run_line(
+            "trap 'echo err-trap' ERR; trap - ERR; false; echo after",
+            &[],
+        )
         .expect("run");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("err-trap"));
 

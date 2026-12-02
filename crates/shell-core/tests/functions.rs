@@ -82,7 +82,10 @@ fn unset_variable_and_function() {
     std::fs::create_dir_all(&dir).expect("dir");
     let registry = registry(&dir);
     let output = registry
-        .run_line("X=1; unset X; echo [$X]; f() { echo hi; }; unset -f f; f", &[])
+        .run_line(
+            "X=1; unset X; echo [$X]; f() { echo hi; }; unset -f f; f",
+            &[],
+        )
         .expect("run");
     assert!(String::from_utf8_lossy(&output.stdout).contains("[]"));
     assert!(String::from_utf8_lossy(&output.stderr).contains("command not found"));

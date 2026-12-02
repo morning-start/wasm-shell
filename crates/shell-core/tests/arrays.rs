@@ -23,7 +23,10 @@ fn array_literal_and_expansions() {
     let registry = registry(&dir);
 
     let output = registry
-        .run_line("a=(one two); echo \"${a[0]}:${a[1]}:${#a[@]}:${a[@]}\"", &[])
+        .run_line(
+            "a=(one two); echo \"${a[0]}:${a[1]}:${#a[@]}:${a[@]}\"",
+            &[],
+        )
         .expect("run");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -36,7 +39,10 @@ fn array_literal_and_expansions() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "three\n");
 
     let output = registry
-        .run_line("a=(one); a+=(two three); echo \"${a[1]}:${a[2]}:${#a[@]}\"", &[])
+        .run_line(
+            "a=(one); a+=(two three); echo \"${a[1]}:${a[2]}:${#a[@]}\"",
+            &[],
+        )
         .expect("append");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "two:three:3\n");
 
@@ -58,7 +64,10 @@ fn array_literal_and_expansions() {
     let output = registry
         .run_line("x=hello; echo \"${x^^}:${x^}:${x,,}\"", &[])
         .expect("case");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "HELLO:Hello:hello\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "HELLO:Hello:hello\n"
+    );
 
     let output = registry
         .run_line("echo \"${UNSET:-fallback}:${x:+alt}\"", &[])
@@ -77,7 +86,10 @@ fn array_literal_and_expansions() {
     let output = registry
         .run_line("x=foo-bar-foo; echo \"${x/foo/X}:${x//foo/X}\"", &[])
         .expect("replace");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "X-bar-foo:X-bar-X\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "X-bar-foo:X-bar-X\n"
+    );
 
     let output = registry
         .run_line("x=abc123; echo \"${x%%[0-9]*}:${x#[a-z]*}\"", &[])

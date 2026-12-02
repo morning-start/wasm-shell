@@ -372,6 +372,40 @@ impl Registry {
         self
     }
 
+    /// The shell-side capability check for one command name.
+    ///
+    /// In sandbox mode (no native fallback) an external name would mean
+    /// running untrusted host code, so it is refused with the documented
+    /// permission-denied status instead of a silent 127. Wasm modules,
+    /// builtins and functions keep working; with one wasm module on PATH the
+    /// classic "command not found" status still applies.
+    fn denial_for(&self, name: &str, session: &Session) -> Option<CommandOutput> {
+        if self.native
+            || self.resolve(name).is_some()
+            || is_shell_builtin_name(name)
+            || session.functions.contains_key(name)
+        {
+            return None;
+        }
+        let stderr = match Self::resolve_native(name) {
+            Some(_) => {
+                format!("wasm-shell: {name}: permission denied: native execution is disabled\n")
+            }
+            None if self.entries.is_empty() => format!("{name}: command not found\n"),
+            None => format!("wasm-shell: {name}: command not found\n"),
+        };
+        let exit_code = if Self::resolve_native(name).is_some() {
+            126
+        } else {
+            127
+        };
+        Some(CommandOutput {
+            stdout: Vec::new(),
+            stderr: stderr.into_bytes(),
+            exit_code,
+        })
+    }
+
     pub fn commands(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
     }
@@ -490,11 +524,9 @@ impl Registry {
                         if dotglob {
                             out.extend(matches);
                         } else {
-                            out.extend(
-                                matches
-                                    .into_iter()
-                                    .filter(|name| !name.rsplit('/').next().unwrap_or("").starts_with('.')),
-                            );
+                            out.extend(matches.into_iter().filter(|name| {
+                                !name.rsplit('/').next().unwrap_or("").starts_with('.')
+                            }));
                             if out.is_empty() && !nullglob {
                                 out.push(field);
                             }
@@ -718,9 +750,7 @@ impl Registry {
             command.args(&argv[1..]);
             command
         };
-        command
-            .current_dir(&sandbox.cwd_mount().host)
-            .envs(env);
+        command.current_dir(&sandbox.cwd_mount().host).envs(env);
         command
     }
 
@@ -840,9 +870,9 @@ impl Registry {
             } else {
                 Stdio::inherit()
             });
-            let mut child = command
-                .spawn()
-                .map_err(|err| ShellError::Expansion(format!("{}: {err}", commands[index].argv[0])))?;
+            let mut child = command.spawn().map_err(|err| {
+                ShellError::Expansion(format!("{}: {err}", commands[index].argv[0]))
+            })?;
             #[cfg(windows)]
             if let Some(job) = &self.job {
                 job.assign(&child);
@@ -887,8 +917,8 @@ impl Registry {
     #[cfg(windows)]
     fn resolve_native(name: &str) -> Option<(PathBuf, bool)> {
         let path = std::env::var_os("PATH")?;
-        let pathext = std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        let pathext =
+            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
         resolve_native_in(name, &path, &pathext)
     }
 
@@ -966,6 +996,14 @@ impl Registry {
 
         for (index, command) in pipeline.commands.iter().enumerate() {
             let expanded = self.expand_command(command, session, &sandbox)?;
+
+            if let Some(denial) = expanded
+                .argv
+                .first()
+                .and_then(|name| self.denial_for(name, session))
+            {
+                return Ok(denial);
+            }
 
             if let Some(name) = expanded.argv.first().map(String::as_str) {
                 if let Some(body) = session.functions.get(name).cloned() {
@@ -1755,9 +1793,7 @@ impl Registry {
                             if let Some(command) = session.traps.get("ERR").cloned() {
                                 session.err_trap_running = true;
                                 if let Ok(items) = parse::parse_line(&command) {
-                                    if let Ok(trap_output) =
-                                        self.exec_items(&items, &[], session)
-                                    {
+                                    if let Ok(trap_output) = self.exec_items(&items, &[], session) {
                                         output.stdout.extend_from_slice(&trap_output.stdout);
                                         output.stderr.extend_from_slice(&trap_output.stderr);
                                     }
@@ -2021,7 +2057,10 @@ impl Registry {
                     let detail = if kind == "file" {
                         self.resolve(name)
                             .map(|path| path.display().to_string())
-                            .or_else(|| Self::resolve_native(name).map(|(path, _)| path.display().to_string()))
+                            .or_else(|| {
+                                Self::resolve_native(name)
+                                    .map(|(path, _)| path.display().to_string())
+                            })
                             .unwrap_or_default()
                     } else {
                         String::new()
@@ -2467,11 +2506,7 @@ fn normalize_cwd(cwd: &str, target: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 #[cfg(windows)]
-fn resolve_native_in(
-    name: &str,
-    path: &std::ffi::OsStr,
-    pathext: &str,
-) -> Option<(PathBuf, bool)> {
+fn resolve_native_in(name: &str, path: &std::ffi::OsStr, pathext: &str) -> Option<(PathBuf, bool)> {
     let needs_cmd = |path: &Path| {
         path.extension()
             .and_then(|ext| ext.to_str())
@@ -2484,7 +2519,9 @@ fn resolve_native_in(
 
     let direct = Path::new(name);
     if direct.components().count() > 1 || direct.is_absolute() {
-        return direct.is_file().then(|| (direct.to_path_buf(), needs_cmd(direct)));
+        return direct
+            .is_file()
+            .then(|| (direct.to_path_buf(), needs_cmd(direct)));
     }
 
     let mut extensions: Vec<String> = pathext
@@ -2492,7 +2529,10 @@ fn resolve_native_in(
         .filter(|ext| !ext.is_empty())
         .map(str::to_string)
         .collect();
-    if !extensions.iter().any(|ext| ext.eq_ignore_ascii_case(".ps1")) {
+    if !extensions
+        .iter()
+        .any(|ext| ext.eq_ignore_ascii_case(".ps1"))
+    {
         extensions.push(".PS1".to_string());
     }
     for dir in std::env::split_paths(path) {
@@ -2612,10 +2652,7 @@ fn set_shell_var(vars: &mut Vars, name: &str, value: &str) {
     if let Some(base) = name.strip_suffix('+') {
         let existing = vars.get(base).unwrap_or("").to_string();
         if value.starts_with('(') && value.ends_with(')') {
-            let mut items: Vec<String> = existing
-                .split_whitespace()
-                .map(str::to_string)
-                .collect();
+            let mut items: Vec<String> = existing.split_whitespace().map(str::to_string).collect();
             let start = vars
                 .get(&format!("{base}[#]"))
                 .and_then(|count| count.parse::<usize>().ok())
@@ -2769,7 +2806,9 @@ fn printf_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
                     }
                     let value = out.split_off(start);
                     let width_spec = if float {
-                        spec.split_once('.').map(|(width, _)| width).unwrap_or(&spec)
+                        spec.split_once('.')
+                            .map(|(width, _)| width)
+                            .unwrap_or(&spec)
                     } else {
                         &spec
                     };
@@ -2856,7 +2895,11 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
         let filter = argv.get(2).map(|value| value.to_ascii_uppercase());
         let mut stdout = String::new();
         for (signal, command) in &session.traps {
-            if filter.as_ref().map(|filter| filter == signal).unwrap_or(true) {
+            if filter
+                .as_ref()
+                .map(|filter| filter == signal)
+                .unwrap_or(true)
+            {
                 stdout.push_str(&format!("trap -- '{command}' {signal}\n"));
             }
         }
@@ -2877,7 +2920,10 @@ fn trap_builtin(argv: &[String], session: &mut Session) -> CommandOutput {
             exit_code: 0,
         };
     }
-    let signal = argv.last().map(|value| value.to_ascii_uppercase()).unwrap_or_default();
+    let signal = argv
+        .last()
+        .map(|value| value.to_ascii_uppercase())
+        .unwrap_or_default();
     if argv.get(1).map(String::as_str) == Some("-") {
         session.traps.remove(&signal);
         return CommandOutput {
@@ -2996,7 +3042,9 @@ fn local_builtin(args: &[String], session: &mut Session) -> CommandOutput {
                 frame.insert(name.to_string(), session.vars.get(name).map(str::to_string));
             }
         }
-        session.vars.set(name.to_string(), value.unwrap_or_default());
+        session
+            .vars
+            .set(name.to_string(), value.unwrap_or_default());
     }
     CommandOutput {
         stdout: Vec::new(),

@@ -415,7 +415,9 @@ fn is_assignment_target(name: &str) -> bool {
         return false;
     };
     is_identifier(base)
-        && (index == "@" || index == "*" || (!index.is_empty() && index.chars().all(|ch| ch.is_ascii_digit())))
+        && (index == "@"
+            || index == "*"
+            || (!index.is_empty() && index.chars().all(|ch| ch.is_ascii_digit())))
 }
 
 /// Keep a word's raw source text; expansion is deferred.

@@ -141,9 +141,7 @@ fn nullglob_removes_unmatched_patterns() {
     let dir = fixture("glob-null");
     let registry = registry(&dir);
 
-    let output = registry
-        .run_line("echo *.nomatch", &[])
-        .expect("run");
+    let output = registry.run_line("echo *.nomatch", &[]).expect("run");
     assert!(
         String::from_utf8_lossy(&output.stdout).contains("*.nomatch"),
         "{}",
@@ -193,12 +191,11 @@ fn dotglob_includes_hidden_and_shopt_q_reports() {
     let error = registry
         .run_line_in_session("echo *.nomatch", &[], &mut session)
         .expect_err("expected glob failure");
-    assert!(
-        error.to_string().contains("no match"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("no match"), "{error}");
 
-    let output = registry.run_line_in_session("shopt", &[], &mut session).expect("shopt");
+    let output = registry
+        .run_line_in_session("shopt", &[], &mut session)
+        .expect("shopt");
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     assert!(stdout.contains("dotglob"), "{stdout}");
     let _ = fs::remove_dir_all(&dir);

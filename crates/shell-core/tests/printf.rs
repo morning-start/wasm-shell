@@ -29,7 +29,10 @@ fn formats_common_conversions() {
         ("printf '%s ' a b", "a b "),
         ("printf '%5s|%-5s|%.2s\\n' ab cd efgh", "   ab|cd   |ef\n"),
         ("printf '%.2f|%8.1f\\n' 3.14159 2.5", "3.14|     2.5\n"),
-        ("printf -v X '%s-%d\\n' a 2; printf '[%s]' \"$X\"", "[a-2\n]"),
+        (
+            "printf -v X '%s-%d\\n' a 2; printf '[%s]' \"$X\"",
+            "[a-2\n]",
+        ),
         ("printf '%q|%q\\n' hello 'a b'", "hello|'a b'\n"),
     ];
     for (line, expected) in cases {

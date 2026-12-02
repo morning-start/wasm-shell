@@ -23,7 +23,10 @@ fn job_control_builtins_report_unsupported() {
         let output = registry.run_line(name, &[]).expect("run");
         assert_eq!(output.exit_code, 2, "{name}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("job control is not supported"), "{name}: {stderr}");
+        assert!(
+            stderr.contains("job control is not supported"),
+            "{name}: {stderr}"
+        );
         assert!(stderr.starts_with(name), "{name}: {stderr}");
     }
     let _ = std::fs::remove_dir_all(&dir);

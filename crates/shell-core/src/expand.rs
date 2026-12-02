@@ -402,9 +402,9 @@ fn expand_dollar(
                             })?),
                         ),
                         None => (
-                            range
-                                .parse::<usize>()
-                                .map_err(|_| ExpandError(format!("invalid array offset: {range}")))?,
+                            range.parse::<usize>().map_err(|_| {
+                                ExpandError(format!("invalid array offset: {range}"))
+                            })?,
                             None,
                         ),
                     };
@@ -470,14 +470,22 @@ fn expand_dollar(
                             .collect();
                         cuts.sort_unstable();
                         let cut = if longest {
-                            if prefix { cuts.last() } else { cuts.first() }
+                            if prefix {
+                                cuts.last()
+                            } else {
+                                cuts.first()
+                            }
                         } else if prefix {
                             cuts.first()
                         } else {
                             cuts.last()
                         };
                         if let Some(cut) = cut {
-                            let trimmed = if prefix { &value[*cut..] } else { &value[..*cut] };
+                            let trimmed = if prefix {
+                                &value[*cut..]
+                            } else {
+                                &value[..*cut]
+                            };
                             out.push_str(trimmed);
                             return Ok(i);
                         }
@@ -485,7 +493,14 @@ fn expand_dollar(
                 }
             }
 
-            for (operator, colon) in [(":-", true), (":+", true), (":?", true), ("-", false), ("+", false), ("?", false)] {
+            for (operator, colon) in [
+                (":-", true),
+                (":+", true),
+                (":?", true),
+                ("-", false),
+                ("+", false),
+                ("?", false),
+            ] {
                 if let Some(index) = content.find(operator) {
                     let name = &content[..index];
                     let word = &content[index + operator.len()..];
@@ -619,10 +634,9 @@ fn expand_dollar(
             if content.is_empty() {
                 return Err(ExpandError("empty parameter name".into()));
             }
-            if content
-                .chars()
-                .any(|c| !(c == '_' || c.is_ascii_alphanumeric() || matches!(c, '[' | ']' | '@' | '*')))
-            {
+            if content.chars().any(|c| {
+                !(c == '_' || c.is_ascii_alphanumeric() || matches!(c, '[' | ']' | '@' | '*'))
+            }) {
                 return Err(ExpandError(format!(
                     "unsupported parameter expansion: ${content}"
                 )));

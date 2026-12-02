@@ -1,6 +1,6 @@
 # 安全模型
 
-> 状态：草案 v0.2 · 适用阶段：全程 · 最后更新：2026-11-29
+> 状态：草案 v0.3 · 适用阶段：全程 · 最后更新：2026-12-02
 
 ## 信任边界
 
@@ -40,6 +40,7 @@ Agent ──LLM 推理──▶ Agent 宿主 ──能力裁决──┘
 
 | 威胁 | 场景 | 缓解 |
 | --- | --- | --- |
+| 沙箱模式静默回退原生 | 关闭原生执行后仍按 PATH 跑宿主程序 | **已实现**：`--sandbox` 下外部命令返回 126 `permission denied: native execution is disabled`，不回退 |
 | 恶意模块读全盘 | 模块直接调 WASI 打开任意路径 | **已实现**：只读 cwd preopen；未授予时 WASI 返回 `NOT_PERMITTED`/`NO_ENTRY` |
 | 供应链投毒 | tag 被覆盖、镜像被替换 | 固定 digest；阶段二末评估签名；安装需显式确认 |
 | Prompt injection 提权 | Agent 被诱导调用高权限工具 | Agent 路径 deny-by-default；敏感能力需人工确认 |

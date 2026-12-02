@@ -30,7 +30,9 @@ fn arithmetic_expansion() {
         .expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "11\n");
 
-    let output = registry.run_line("echo $(((1 + 2) * 3))", &[]).expect("run");
+    let output = registry
+        .run_line("echo $(((1 + 2) * 3))", &[])
+        .expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "9\n");
 
     let output = registry
@@ -41,7 +43,9 @@ fn arithmetic_expansion() {
     let output = registry.run_line("echo $((2 ** 10))", &[]).expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "1024\n");
 
-    let output = registry.run_line("echo $((2 ** 3 ** 2))", &[]).expect("run");
+    let output = registry
+        .run_line("echo $((2 ** 3 ** 2))", &[])
+        .expect("run");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "512\n");
 
     let output = registry
@@ -63,7 +67,10 @@ fn arithmetic_expansion() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "0 1\n");
 
     let output = registry
-        .run_line("((1 + 1)) && echo true-ok; ((0)) || echo false-ok; echo $((2 + 2))", &[])
+        .run_line(
+            "((1 + 1)) && echo true-ok; ((0)) || echo false-ok; echo $((2 + 2))",
+            &[],
+        )
         .expect("run");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -86,7 +93,10 @@ fn double_bracket_conditions() {
     let registry = registry(&dir);
 
     let output = registry
-        .run_line("X=1; [[ -v X ]] && echo set-ok; [[ -v NOPE ]] || echo unset-ok", &[])
+        .run_line(
+            "X=1; [[ -v X ]] && echo set-ok; [[ -v NOPE ]] || echo unset-ok",
+            &[],
+        )
         .expect("run");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
