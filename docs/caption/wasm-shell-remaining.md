@@ -14,7 +14,7 @@
 ## Plan
 
 - [x] 1. `fg`/`bg` 返回（entry 1）"job control is not supported"（退出码 2），新增负向测试。 | check: `cargo test -p shell-core --test negative`
-- [ ] 2. `read -t`/`-s` 明确行为并测试。 | check: `cargo test -p shell-core --test source_read`
+- [x] 2. `read -t`/`-s` 明确行为并测试（entry 2）。 | check: `cargo test -p shell-core --test source_read`
 - [ ] 3. UNC 路径与 CRLF 行为测试。 | check: `cargo test -p shell-core --test windows_paths`
 - [ ] 4. 刷新 `05-compatibility.md` 与 `09-roadmap.md` 的过时声明。 | check: 文档自查 + 全量测试
 
@@ -25,4 +25,11 @@
 - Decided: 把 `fg`/`bg`/`suspend` 注册为内建，统一返回 `<name>: job control is not supported`，退出码 2；`coproc` 仍由解析器拒绝。
 - Did: 在 dispatch 的内建分支处理三个名字，加入内建名表；新增 `tests/negative.rs`。
 - Evidence: `cargo test -p shell-core --test negative` → `1 passed`。
+- Outcome: done
+## 2. read 的超时与静默选项
+
+- Saw: `read` 只识别 `-r`/`-p`/`-n`；`-t`/`-s` 会被当成变量名，静默读入了错误目标。
+- Decided: `-s` 在非交互输入下等价于无操作（本就没有回显）；`-t` 明确返回 `read: -t is not supported`、退出码 2，避免假装实现了超时。
+- Did: 在参数解析中分开处理两个选项，新增两条用例。
+- Evidence: `cargo test -p shell-core --test source_read` → `2 passed`。
 - Outcome: done

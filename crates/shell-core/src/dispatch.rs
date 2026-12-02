@@ -3047,7 +3047,14 @@ fn read_builtin(argv: &[String], input: &mut Vec<u8>, session: &mut Session) -> 
     let mut index = 1;
     while index < argv.len() {
         match argv[index].as_str() {
-            "-r" => {}
+            "-r" | "-s" => {}
+            "-t" => {
+                return CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: b"read: -t is not supported\n".to_vec(),
+                    exit_code: 2,
+                };
+            }
             "-p" => {
                 index += 1;
                 let Some(value) = argv.get(index) else {

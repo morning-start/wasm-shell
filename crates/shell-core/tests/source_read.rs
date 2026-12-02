@@ -82,6 +82,18 @@ fn read_assigns_fields_and_reports_eof() {
     assert_eq!(output.exit_code, 0);
     assert!(String::from_utf8_lossy(&output.stdout).contains("[abc]"));
 
+    let output = registry
+        .run_line("read -t 1 X", b"")
+        .expect("run");
+    assert_eq!(output.exit_code, 2);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("-t is not supported"));
+
+    let output = registry
+        .run_line("read -s S; echo \"[$S]\"", b"quiet\n")
+        .expect("run");
+    assert_eq!(output.exit_code, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("[quiet]"));
+
     let output = registry.run_line("read X", b"").expect("run");
     assert_eq!(output.exit_code, 1);
     assert!(String::from_utf8_lossy(&output.stderr).contains("end of file"));
