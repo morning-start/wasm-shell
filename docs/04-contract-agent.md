@@ -147,6 +147,6 @@ Agent 请求调用 tool X
 
 ## 验收（阶段二）
 
-- 同一 `cat` 组件：Shell 能跑 `cat a.txt`，Agent 宿主能通过 MCP 调用 `cat` 且被拒绝时给出可读原因；
+- 同一 `cat` 组件：Shell 能跑 `cat a.txt`，Agent 宿主能通过 MCP 调用 `cat` 且被拒绝时给出可读原因；**已实现**（[ADR-0060](adr/0060-mcp-server.md)：`shell-cli --mcp`，stdio JSON-RPC，`WASM_SHELL_MCP_ALLOW` 显式批准）
 - 发布/拉取走 OCI，digest 校验失败必须拒绝加载；
 - 空权限清单的模块无法读文件、无法联网（负向测试）。

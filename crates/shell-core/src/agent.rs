@@ -645,7 +645,7 @@ pub fn output_to_json(output: &crate::CommandOutput) -> String {
 /// The smallest JSON reader the tool contract needs: objects, arrays,
 /// strings, numbers, booleans and null.
 #[derive(Debug, Clone, PartialEq)]
-enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Number(f64),
@@ -655,7 +655,50 @@ enum Json {
 }
 
 impl Json {
-    fn parse(text: &str) -> Result<Self, String> {
+    /// Look up an object member; `None` for non-objects and missing keys.
+    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Object(map) => map.get(key),
+            _ => None,
+        }
+    }
+
+    /// The string inside a `Json::String`.
+    pub(crate) fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::String(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Serialise back to JSON.
+    pub(crate) fn to_json(&self) -> String {
+        match self {
+            Json::Null => "null".to_string(),
+            Json::Bool(flag) => flag.to_string(),
+            Json::Number(number) => {
+                if number.fract() == 0.0 && number.is_finite() {
+                    format!("{}", *number as i64)
+                } else {
+                    number.to_string()
+                }
+            }
+            Json::String(text) => format!("\"{}\"", json_escape(text)),
+            Json::Array(items) => {
+                let parts: Vec<String> = items.iter().map(Json::to_json).collect();
+                format!("[{}]", parts.join(","))
+            }
+            Json::Object(map) => {
+                let parts: Vec<String> = map
+                    .iter()
+                    .map(|(key, value)| format!("\"{}\":{}", json_escape(key), value.to_json()))
+                    .collect();
+                format!("{{{}}}", parts.join(","))
+            }
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let mut parser = Parser {
             bytes: text.as_bytes(),
             pos: 0,

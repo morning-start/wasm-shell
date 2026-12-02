@@ -18,6 +18,7 @@ pub mod expand;
 pub mod interrupt;
 #[cfg(windows)]
 pub mod job;
+pub mod mcp;
 pub mod parse;
 
 wasmtime::component::bindgen!({

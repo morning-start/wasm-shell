@@ -124,4 +124,5 @@ wasm-shell/
 - wasm 模块受沙箱、capabilities、fuel/内存/墙钟限制；
 - 原生命令（`.exe/.cmd/.bat/.ps1`）**不在 wasm 沙箱内**，普通模式等同用户 Shell；
 - 不可信脚本或 Agent 调用请使用 `--sandbox`，它只允许内建 + wasm；
+- Agent 侧入口：`shell-cli --agent-list` / `--agent-call <tool> -` / `install <src> --digest sha256:…` / `--mcp`（stdio JSON-RPC，`WASM_SHELL_MCP_ALLOW` 显式批准工具）；
 - Windows 使用 Job Object 的 kill-on-close、512 MiB 进程内存、1 GiB Job 内存、64 进程上限、50% CPU 硬上限（库 API 可重配）；仍没有受限令牌，不能当作安全沙箱。

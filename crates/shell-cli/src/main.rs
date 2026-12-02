@@ -25,6 +25,8 @@ enum Mode {
     AgentList,
     /// Call one capability module the way an agent host would.
     AgentCall { tool: String, input: String },
+    /// Serve MCP over stdio: `initialize`, `tools/list`, `tools/call`.
+    Mcp,
     /// Install a component into the modules directory after checking its digest.
     Install {
         source: PathBuf,
@@ -141,6 +143,7 @@ fn parse_args() -> Result<Cli> {
                 }
             }
             "-l" | "--list" => mode = Some(Mode::List),
+            "--mcp" => mode = Some(Mode::Mcp),
             "install" => {
                 let source =
                     PathBuf::from(argv.next().context("install requires a component path")?);
@@ -409,6 +412,20 @@ fn run(cli: Cli) -> Result<u8> {
                 installed.path.display(),
                 installed.digest
             );
+            Ok(0)
+        }
+        Mode::Mcp => {
+            // The MCP client approves nothing by default; --allow-tool is the
+            // explicit grant, matching the deny-by-default rule everywhere else.
+            let approved = std::env::var("WASM_SHELL_MCP_ALLOW").unwrap_or_default();
+            let mut policy = shell_core::ToolPolicy::deny_all();
+            for name in approved.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                policy = policy.clone().allow(name, agent_sandbox.clone());
+            }
+            let server = shell_core::mcp::Server::new(engine, &cli.modules, policy)?;
+            let stdin = std::io::stdin();
+            let stdout = std::io::stdout();
+            server.serve(stdin.lock(), stdout.lock())?;
             Ok(0)
         }
         Mode::Command(line) => {
