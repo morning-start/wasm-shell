@@ -820,9 +820,14 @@ impl Registry {
             children.push(child);
         }
 
-        if let Some(mut pipe) = children[0].stdin.take() {
-            let _ = pipe.write_all(stdin);
-        }
+        // Feed stdin from a thread: a child that writes more than a pipe
+        // buffer before reading would otherwise deadlock with this write.
+        let feeder = children[0].stdin.take().map(|mut pipe| {
+            let stdin = stdin.to_vec();
+            std::thread::spawn(move || {
+                let _ = pipe.write_all(&stdin);
+            })
+        });
         let last_child = children.pop().expect("pipeline");
         let (status, stdout, mut stderr, interrupted) = wait_native(last_child, "pipeline")?;
         for mut child in children {
@@ -830,6 +835,9 @@ impl Registry {
                 let _ = child.kill();
             }
             let _ = child.wait();
+        }
+        if let Some(feeder) = feeder {
+            let _ = feeder.join();
         }
         let mut exit_code = status.code().unwrap_or(1).max(0) as u32;
         if interrupted {

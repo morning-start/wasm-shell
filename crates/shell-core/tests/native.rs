@@ -161,3 +161,36 @@ fn type_reports_native_and_builtin() {
     assert_eq!(output.exit_code, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[cfg(windows)]
+#[test]
+fn pipeline_stdin_larger_than_pipe_buffer() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-bigstdin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let native = registry(&dir, true);
+    // ~400 KiB across 400 short lines: well past the 64 KiB Windows pipe
+    // buffer, so a synchronous stdin write in the parent would deadlock.
+    // Lines stay under findstr's 8 KiB per-line limit.
+    let mut contents = String::new();
+    for _ in 0..400 {
+        contents.push_str(&"x".repeat(1000));
+        contents.push('\n');
+    }
+    let path = dir.join("big.txt");
+    std::fs::write(&path, contents).expect("write");
+    let mut session = shell_core::Session::new(&shell_core::Vars::default());
+    let line = format!(
+        "cmd /C type \"{}\" | cmd /C findstr x",
+        path.to_string_lossy()
+    );
+    let output = native
+        .run_line_in_session(&line, &[], &mut session)
+        .expect("run");
+    assert_eq!(
+        output.exit_code,
+        0,
+        "stderr={:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.len() > 100_000, "{}", output.stdout.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
