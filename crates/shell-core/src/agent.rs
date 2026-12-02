@@ -229,6 +229,154 @@ pub struct Capabilities {
     pub digest: Option<String>,
 }
 
+/// Name of the custom section a component may carry its declaration in.
+pub const CAPABILITIES_SECTION: &str = "wasm-shell:capabilities";
+
+/// Find a custom section in a wasm binary and return its payload.
+///
+/// Hand-rolled because the wasm binary format is simple and a parser crate
+/// would be a whole dependency for forty lines. Only top-level sections are
+/// walked: custom sections are never nested.
+fn custom_section(data: &[u8], wanted: &str) -> Option<Vec<u8>> {
+    let mut pos = 0usize;
+    // Magic + version.
+    if data.len() < 8 || &data[0..4] != b"\0asm" {
+        return None;
+    }
+    pos += 8;
+    while pos < data.len() {
+        let id = data[pos];
+        pos += 1;
+        let size = read_uleb(data, &mut pos)? as usize;
+        let end = pos.checked_add(size)?;
+        if end > data.len() {
+            return None;
+        }
+        if id == 0 {
+            // Custom section: a name followed by an opaque payload.
+            let mut name_pos = pos;
+            let name_len = read_uleb(data, &mut name_pos)? as usize;
+            let name_end = name_pos.checked_add(name_len)?;
+            if name_end <= end {
+                if let Ok(name) = std::str::from_utf8(&data[name_pos..name_end]) {
+                    if name == wanted {
+                        return Some(data[name_end..end].to_vec());
+                    }
+                }
+            }
+        }
+        pos = end;
+    }
+    None
+}
+
+/// Unsigned LEB128.
+fn read_uleb(data: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut result = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let byte = *data.get(*pos)?;
+        *pos += 1;
+        result |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(result);
+        }
+        shift += 7;
+        if shift >= 64 {
+            return None;
+        }
+    }
+}
+
+/// Append a capabilities declaration to a component as a custom section.
+///
+/// Custom sections may appear at any point in a wasm binary, so appending at
+/// the end is valid and keeps the rest of the bytes untouched. The file is
+/// rewritten in place; callers that need the old copy should keep one.
+pub fn embed_capabilities(component: &std::path::Path, json: &str) -> Result<()> {
+    // Refuse to embed something that would not parse back.
+    Capabilities::parse(json)?;
+    let mut bytes = std::fs::read(component)
+        .map_err(|err| anyhow::anyhow!("reading {}: {err}", component.display()))?;
+    if bytes.len() < 8 || &bytes[0..4] != b"\0asm" {
+        bail!("{} is not a wasm binary", component.display());
+    }
+    // Re-embedding replaces the old declaration instead of stacking them.
+    if custom_section(&bytes, CAPABILITIES_SECTION).is_some() {
+        bytes = strip_custom_section(&bytes, CAPABILITIES_SECTION)?;
+    }
+
+    let name = CAPABILITIES_SECTION.as_bytes();
+    let payload = json.as_bytes();
+    let mut section = Vec::with_capacity(name.len() + payload.len() + 8);
+    write_uleb(&mut section, name.len() as u64);
+    section.extend_from_slice(name);
+    section.extend_from_slice(payload);
+
+    bytes.push(0); // custom section id
+    write_uleb(&mut bytes, section.len() as u64);
+    bytes.extend_from_slice(&section);
+
+    std::fs::write(component, &bytes)
+        .map_err(|err| anyhow::anyhow!("writing {}: {err}", component.display()))?;
+    Ok(())
+}
+
+/// Drop one custom section, keeping every other byte in place.
+fn strip_custom_section(data: &[u8], wanted: &str) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len());
+    out.extend_from_slice(&data[0..8]);
+    let mut pos = 8usize;
+    while pos < data.len() {
+        let section_start = pos;
+        let id = data[pos];
+        pos += 1;
+        let size = read_uleb(data, &mut pos)
+            .ok_or_else(|| anyhow::anyhow!("malformed section length"))?
+            as usize;
+        let end = pos
+            .checked_add(size)
+            .ok_or_else(|| anyhow::anyhow!("section length overflow"))?;
+        if end > data.len() {
+            bail!("truncated section");
+        }
+        let mut keep = true;
+        if id == 0 {
+            let mut name_pos = pos;
+            let name_len = read_uleb(data, &mut name_pos)
+                .ok_or_else(|| anyhow::anyhow!("malformed custom section name"))?
+                as usize;
+            let name_end = name_pos + name_len;
+            if name_end <= end {
+                if let Ok(name) = std::str::from_utf8(&data[name_pos..name_end]) {
+                    if name == wanted {
+                        keep = false;
+                    }
+                }
+            }
+        }
+        if keep {
+            out.extend_from_slice(&data[section_start..end]);
+        }
+        pos = end;
+    }
+    Ok(out)
+}
+
+fn write_uleb(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let mut byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            return;
+        }
+    }
+}
+
 impl Capabilities {
     /// Parse the sidecar. Unknown fields are refused so a typo cannot quietly
     /// widen what a module appears to request.
@@ -311,6 +459,42 @@ impl Capabilities {
                 component.display()
             )
         }
+    }
+
+    /// Load a declaration from the component itself, if it carries one.
+    ///
+    /// An embedded declaration is authoritative: it travels with the bytes,
+    /// so a swapped sidecar cannot widen what the module asked for. A sidecar
+    /// is only consulted when the component has nothing embedded.
+    pub fn load_embedded(component: &std::path::Path) -> Result<Option<Self>> {
+        let bytes = std::fs::read(component)
+            .map_err(|err| anyhow::anyhow!("reading {}: {err}", component.display()))?;
+        let Some(payload) = custom_section(&bytes, CAPABILITIES_SECTION) else {
+            return Ok(None);
+        };
+        let text = String::from_utf8(payload)
+            .map_err(|_| anyhow::anyhow!("{CAPABILITIES_SECTION} section is not UTF-8"))?;
+        let caps = Self::parse(&text)?;
+        // An embedded declaration cannot lie about which bytes it belongs to:
+        // the digest would have to match the very file it is inside.
+        if let Some(declared) = &caps.digest {
+            let actual = file_digest(component)?;
+            if !declared.eq_ignore_ascii_case(&actual) {
+                bail!(
+                    "{}: embedded digest {declared} does not match {actual}",
+                    component.display()
+                );
+            }
+        }
+        Ok(Some(caps))
+    }
+
+    /// Prefer the embedded declaration, fall back to the sidecar.
+    pub fn load_any(component: &std::path::Path) -> Result<Option<Self>> {
+        if let Some(caps) = Self::load_embedded(component)? {
+            return Ok(Some(caps));
+        }
+        Self::load(component)
     }
 
     /// Narrow a host sandbox to what the module asked for **and** the host
@@ -512,7 +696,7 @@ pub fn load_tool_set(
         };
         // A sidecar that fails to parse or whose digest does not match makes
         // the module unusable as a tool: never silently ignore the mismatch.
-        let capabilities = match Capabilities::load(&component) {
+        let capabilities = match Capabilities::load_any(&component) {
             Ok(caps) => caps,
             Err(err) => {
                 eprintln!("wasm-shell: {err}; {name} is not exposed as an agent tool");

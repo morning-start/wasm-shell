@@ -339,3 +339,115 @@ fn install_rejects_path_like_names() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn embedded_capabilities_round_trip_and_win_over_sidecar() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-embed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/echo/echo.component.wasm");
+    if !source.is_file() {
+        eprintln!("skipping: build modules/echo first");
+        return;
+    }
+
+    let component = dir.join("echo.component.wasm");
+    std::fs::copy(&source, &component).expect("copy");
+    let original_len = std::fs::metadata(&component).expect("meta").len();
+
+    // A declaration that says "read everything".
+    let declared = r#"{"name":"echo","permissions":{"fs":{"read":["*"]}}}"#;
+    shell_core::agent::embed_capabilities(&component, declared).expect("embed");
+
+    let grown = std::fs::metadata(&component).expect("meta").len();
+    assert!(grown > original_len, "section was not appended");
+
+    // The embedded declaration is found without any sidecar present.
+    let caps = shell_core::Capabilities::load_embedded(&component)
+        .expect("load")
+        .expect("present");
+    assert_eq!(caps.name, "echo");
+    assert_eq!(caps.read, vec!["*".to_string()]);
+
+    // The component still loads: appending did not corrupt it.
+    let engine = shell_core::engine().expect("engine");
+    shell_core::Module::load(&engine, &component).expect("still a valid component");
+
+    // Re-embedding replaces rather than stacks.
+    let tighter = r#"{"name":"echo","permissions":{"fs":{"read":["."]}}}"#;
+    shell_core::agent::embed_capabilities(&component, tighter).expect("re-embed");
+    let caps = shell_core::Capabilities::load_embedded(&component)
+        .expect("load")
+        .expect("present");
+    assert_eq!(caps.read, vec![".".to_string()]);
+    let twice = std::fs::metadata(&component).expect("meta").len();
+    assert!(twice < grown + 128, "sections stacked: {twice} vs {grown}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn embedded_declaration_overrides_a_sidecar() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-embed-pri-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/echo/echo.component.wasm");
+    if !source.is_file() {
+        eprintln!("skipping: build modules/echo first");
+        return;
+    }
+    let component = dir.join("echo.component.wasm");
+    std::fs::copy(&source, &component).expect("copy");
+
+    // Sidecar asks for nothing...
+    std::fs::write(dir.join("capabilities.json"), r#"{"name":"echo"}"#).expect("sidecar");
+    // ...but the component itself grants read access: the bytes win.
+    shell_core::agent::embed_capabilities(
+        &component,
+        r#"{"name":"echo","permissions":{"fs":{"read":["."]}}}"#,
+    )
+    .expect("embed");
+
+    let caps = shell_core::Capabilities::load_any(&component)
+        .expect("load")
+        .expect("present");
+    assert_eq!(
+        caps.read,
+        vec![".".to_string()],
+        "sidecar overrode embedded"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+#[test]
+fn embedded_section_costs_only_its_own_bytes() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-embed-cost-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/echo/echo.component.wasm");
+    if !source.is_file() {
+        eprintln!("skipping: build modules/echo first");
+        return;
+    }
+    let component = dir.join("echo.component.wasm");
+    std::fs::copy(&source, &component).expect("copy");
+    let before = std::fs::metadata(&component).expect("meta").len();
+
+    // A realistic declaration, the size cat actually carries in its sidecar.
+    let json = r#"{"name":"echo","permissions":{"fs":{"read":["."],"write":[]},"env":[],"net":[],"clock":false,"random":false}}"#;
+    shell_core::agent::embed_capabilities(&component, json).expect("embed");
+    let after = std::fs::metadata(&component).expect("meta").len();
+
+    let overhead = after - before;
+    println!(
+        "embedded declaration: {} bytes payload -> {overhead} bytes on disk",
+        json.len()
+    );
+    // Section header + name + payload, with LEB overhead; should be tiny.
+    assert!(
+        overhead < json.len() as u64 + 64,
+        "unexpected bloat: {overhead} bytes for {} bytes of JSON",
+        json.len()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
