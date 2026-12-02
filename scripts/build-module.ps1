@@ -90,7 +90,24 @@ try {
 
     $out = Join-Path $moduleDir "$Name.component.wasm"
     Write-Host ""
-    Write-Host "built $out ($((Get-Item $out).Length) bytes)"
+    Write-Host "built $out (($(Get-Item $out).Length) bytes)"
+
+    # Keep capabilities.json digest in step with the bytes we just produced:
+    # a stale digest makes the module disappear from the agent tool table.
+    $capsPath = Join-Path $moduleDir "capabilities.json"
+    if (Test-Path $capsPath) {
+        $digest = "sha256:" + (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+        $caps = [System.IO.File]::ReadAllText($capsPath)
+        # Rewrite the digest line if present, otherwise insert one after "{".
+        if ($caps -match '"digest"\s*:\s*"[^"]*"') {
+            $caps = [regex]::Replace($caps, '"digest"\s*:\s*"[^"]*"', '"digest": "' + $digest + '"')
+        } else {
+            $insert = '"digest": "' + $digest + '",'
+            $caps = $caps.Replace("{", ("{" + [Environment]::NewLine + "  " + $insert), 1)
+        }
+        [System.IO.File]::WriteAllText($capsPath, $caps)
+        Write-Host "capabilities digest -> $digest"
+    }
     Write-Host "run: cargo run -q -p shell-cli -- $out [args...]"
 }
 finally {

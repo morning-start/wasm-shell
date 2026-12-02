@@ -20,5 +20,5 @@ ADR-0056 让 sidecar 收窄沙箱，但 sidecar 本身可以被换掉：
 ## 限制
 
 - 只绑定组件本体，不绑定 `scripts/` 或构建链；
-- 重新构建模块会改变 digest，需要同步更新 sidecar；
+- 重建模块会让 digest 变化；`scripts/build-module.ps1` 会在构建后自动重写 sidecar 的 `digest` 字段；
 - 没有签名，digest 本身也不是可信来源——仍需从可信渠道获取二者。
