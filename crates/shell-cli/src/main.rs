@@ -250,11 +250,11 @@ fn run(cli: Cli) -> Result<u8> {
 
             loop {
                 let prompt = if buffer.is_empty() {
-                    "wasm-shell> "
+                    render_prompt(session.vars.get("PS1").unwrap_or("wasm-shell> "), &session)
                 } else {
-                    "> "
+                    render_prompt(session.vars.get("PS2").unwrap_or("> "), &session)
                 };
-                let line = match editor.readline(prompt) {
+                let line = match editor.readline(&prompt) {
                     Ok(line) => line,
                     Err(rustyline::error::ReadlineError::Interrupted) => {
                         buffer.clear();
@@ -372,6 +372,67 @@ OPTIONS:\n\
     );
 }
 
+/// Expand the subset of Bash prompt escapes the REPL supports.
+///
+/// Supported: \u, \h, \w, \W, \$, \n, \\, and $VAR / ${VAR} from the
+/// session. Unknown escapes are left as-is.
+fn render_prompt(raw: &str, session: &Session) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next() {
+                Some('u') => out.push_str(session.vars.get("USER").unwrap_or("user")),
+                Some('h') => out.push_str(&std::env::var("COMPUTERNAME").unwrap_or_else(|_| "host".to_string())),
+                Some('w') => out.push_str(&session.cwd),
+                Some('W') => out.push_str(
+                    session
+                        .cwd
+                        .rsplit('/')
+                        .find(|part| !part.is_empty())
+                        .unwrap_or("/"),
+                ),
+                Some('$') => out.push(if session.vars.get("USER").is_some() { '$' } else { '#' }),
+                Some('n') => out.push('\n'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            },
+            '$' => {
+                let mut name = String::new();
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if next == '}' {
+                            break;
+                        }
+                        name.push(next);
+                    }
+                } else {
+                    while let Some(next) = chars.peek() {
+                        if next.is_alphanumeric() || *next == '_' {
+                            name.push(*next);
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if name.is_empty() {
+                    out.push('$');
+                } else {
+                    out.push_str(session.vars.get(&name).unwrap_or(""));
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn configure_job(
     registry: Registry,
     limits: (Option<u64>, Option<u32>, Option<u32>),
@@ -449,7 +510,25 @@ fn shell_incomplete(source: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::shell_incomplete;
+    use super::{render_prompt, shell_incomplete};
+    use shell_core::{Session, Vars};
+
+    #[test]
+    fn expands_prompt_escapes() {
+        let mut session = Session::new(&Vars::from_pairs([
+            ("USER", "ada"),
+            ("PROJ", "wasm-shell"),
+        ]));
+        session.cwd = "/a/b".to_string();
+        assert_eq!(render_prompt("\\u@\\W$ ", &session), "ada@b$ ");
+        assert_eq!(render_prompt("\\w> ", &session), "/a/b> ");
+        assert_eq!(
+            render_prompt("$PROJ/${USER} ", &session),
+            "wasm-shell/ada "
+        );
+        assert_eq!(render_prompt("${MISSING}x ", &session), "x ");
+        assert_eq!(render_prompt("100% ", &session), "100% ");
+    }
 
     #[test]
     fn detects_incomplete_blocks() {
