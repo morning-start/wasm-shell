@@ -691,10 +691,6 @@ impl Registry {
         command
     }
 
-    /// Expand and stream a pipeline whose stages are all native commands.
-    /// Expansion happens before any stage runs, matching Bash's pipeline
-    /// expansion order. Anything with redirects, assignments, builtins or
-    /// wasm modules keeps the buffered path.
     /// Last stage of a mixed pipeline: run a native command and copy its
     /// stdout straight into the caller instead of buffering it.
     fn stream_sink_command(
@@ -752,6 +748,10 @@ impl Registry {
         }))
     }
 
+    /// Expand and stream a pipeline whose stages are all native commands.
+    /// Expansion happens before any stage runs, matching Bash's pipeline
+    /// expansion order. Anything with redirects, assignments, builtins or
+    /// wasm modules keeps the buffered path.
     fn streamable_native(
         &self,
         pipeline: &Pipeline,
