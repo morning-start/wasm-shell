@@ -16,7 +16,7 @@
 - [x] 1. `fg`/`bg` 返回（entry 1）"job control is not supported"（退出码 2），新增负向测试。 | check: `cargo test -p shell-core --test negative`
 - [x] 2. `read -t`/`-s` 明确行为并测试（entry 2）。 | check: `cargo test -p shell-core --test source_read`
 - [x] 3. UNC 路径与 CRLF 行为测试（entry 3）。 | check: `cargo test -p shell-core --test windows_paths`
-- [ ] 4. 刷新 `05-compatibility.md` 与 `09-roadmap.md` 的过时声明。 | check: 文档自查 + 全量测试
+- [x] 4. 刷新 `05-compatibility.md` 与 `09-roadmap.md` 的过时声明（entry 4）。 | check: 文档自查 + 全量测试
 
 ## Entries
 ## 1. 作业控制内建的显式拒绝
@@ -39,4 +39,11 @@
 - Decided: 用两个回归用例固定现状，不新增实现。
 - Did: `unc_guest_path_is_rejected` 断言 `ls //server/share` 非零且含 permission denied；`crlf_script_runs_without_trailing_carriage_returns` 断言 CRLF 脚本输出恰好 `one\ntwo\n`。
 - Evidence: `cargo test -p shell-core --test windows_paths` → `3 passed`。
+- Outcome: done
+## 4. 兼容性文档与路线图对齐实现
+
+- Saw: `05-compatibility.md` 仍称重定向/列表/展开在解析期返回 Unsupported、`|&` 被拒绝、`local` 未做、数组与算术"待定"；`09-roadmap.md` 仍写 93 个测试、REPL/Windows 平台 ⬜。
+- Decided: 只改与当前实现矛盾的句子和状态，不重写文档；用脚本探针逐项核对改动后的声明。
+- Did: 更新执行器概述、管道/变量/函数/算术/数组/trap/作业控制/内置命令各行；新增 `read` 选项行；路线图加 2026-12-02 现状并改状态表。
+- Evidence: 探针脚本输出 `arith=14`、`array=b/3`、`default=fallback`、`local=inner/after=outer`、`readt=2`；全量门禁 `cargo test -p shell-core` 无失败、`cargo test -p shell-cli` → 6 passed。
 - Outcome: done

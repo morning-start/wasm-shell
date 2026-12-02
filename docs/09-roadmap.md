@@ -1,6 +1,6 @@
 # 路线图
 
-> 状态：草案 v0.1 · 最后更新：2026-11-28
+> 状态：草案 v0.2 · 最后更新：2026-12-02
 >
 > 时间与成本是规划假设，不是承诺；每个阶段结束设一个"继续/调整"的决策点。
 
@@ -66,8 +66,9 @@
 - `set -o pipefail`：管道任一段非零提升为整体状态；
 - here-doc：`<<`/`<<-`、引号定界符、变量/命令替换、Tab 剥离。
 - `--root <dir>` 可配置只读根；
+- 2026-12-02 现状：128 个 shell-core 测试 + 6 个 CLI 测试通过；新增 `[[ ]]`/数组/算术、`trap -p/-l`、`jobs -p/-l/-r/-s`、`wait -n`/`wait PID`、`kill`/`disown`、`printf -v`、`shopt nullglob/dotglob/failglob`、`printf %q`、`cd -`/`~`/`pwd -P`、`PS1`/`PS2`、`RANDOM`/`SECONDS`、原生重定向与混合管道末级流式；
 - `shell-cli -c` 与 `-l` 两个入口；
-- 93 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd + 2 loop + 1 case + 1 errexit + 1 nounset + 1 longpath + 1 function + 1 return + 1 pipefail + 1 heredoc）。
+- 2026-11-30 快照：93 个测试通过（18 单元 + 1 CLI 单元：11 解析 + 7 展开 + REPL 续行；5 cat + 9 调度 + 10 ls + 11 grep + 4 glob + 4 控制流 + 2 命令替换 + 2 field splitting + 4 挂载 + 6 重定向 + 2 沙箱 + 2 会话 + 1 差分 + 1 位置参数 + 1 cwd + 2 loop + 1 case + 1 errexit + 1 nounset + 1 longpath + 1 function + 1 return + 1 pipefail + 1 heredoc）。
 
 | 工作项 | 状态 | 验收 |
 | --- | --- | --- |
@@ -75,14 +76,14 @@
 | 模块注册表 | ✅ | `-l` 列出 `cat`/`echo`；无硬编码路径 |
 | stdin / 字节输出契约 | ✅ v0.2 | `echo hello \| cat` 与二进制透传通过 |
 | `cat` / `echo` | ✅ | `cat` 读文件与 stdin；`echo` 纯函数 |
-| `ShellState`：cwd/env | ⬜ | 模块通过契约拿到这些值（cwd 已由挂载体现） |
+| `ShellState`：cwd/env | ✅ 部分 | cwd 由挂载体现；env 通过宿主展开与 export 传给原生子进程 |
 | 文件系统能力（WASI preopen） | ✅ 只读 cwd | `cat` 读文件、绝对路径/`..` 拒绝；`ls` 待做 |
 | `ls` | ✅ | `-a`/`-A`/`-1`、多操作数、文件操作数、越界拒绝 |
 | `grep` | ✅ | `-i/-v/-n/-c/-l/-q/-F/-e`、多文件、stdin；正则方言见 05 |
 | 多挂载 / 重定向 / 写权限 | ✅ | `--allow-dir`、`--write`、`>`/`>>`/`<`/`2>`/`2>&1` |
 | 变量 / 赋值 / `$?` / env 白名单 | ✅ 子集 | 无 field splitting；`${...}` 操作符与命令替换未做 |
-| REPL 与脚本文件执行 | ⬜ | 目前只有 `-c` |
-| Windows 平台层第一版 | ⬜ | 路径/`NUL`/CRLF 用例通过 |
+| REPL 与脚本文件执行 | ✅ | `-i`、`script.sh`、历史/补全/续行/PS1 |
+| Windows 平台层第一版 | ✅ 子集 | 长路径/UNC 拒绝/CRLF/`.ps1`/Job Object 用例通过 |
 
 **决策点 G1**：Rable 在 Windows 上的稳定性与用例通过率是否达标？不达标则评估 shrub-parser 切换（见 [ADR-0003](adr/0003-bash-parser-rable.md)）。
 
