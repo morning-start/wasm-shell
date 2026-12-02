@@ -688,11 +688,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pipe_both() {
-        assert!(matches!(
-            parse_line("cat a |& cat"),
-            Err(ParseError::Unsupported(_))
-        ));
+    fn pipe_both_lowers_to_dup_pipeline() {
+        let lowered = rewrite_pipe_and("cat a |& cat");
+        assert_eq!(lowered, "cat a  2>&1 |  cat");
+        let items = parse_line("cat a |& cat").expect("parse");
+        assert_eq!(items.len(), 1);
     }
 
     #[test]

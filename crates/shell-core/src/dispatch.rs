@@ -695,6 +695,63 @@ impl Registry {
     /// Expansion happens before any stage runs, matching Bash's pipeline
     /// expansion order. Anything with redirects, assignments, builtins or
     /// wasm modules keeps the buffered path.
+    /// Last stage of a mixed pipeline: run a native command and copy its
+    /// stdout straight into the caller instead of buffering it.
+    fn stream_sink_command(
+        &self,
+        expanded: &SimpleCommand,
+        input: &[u8],
+        session: &Session,
+        sandbox: &Sandbox,
+        index: usize,
+        last: usize,
+        stages: usize,
+    ) -> Result<Option<CommandOutput>, ShellError> {
+        // Only single-stage pipelines that were reached through a mixed
+        // pipeline benefit: a lone native command must keep collecting
+        // stdout for the caller.
+        if stages < 2 || index + 1 != last || !expanded.redirects.is_empty() {
+            return Ok(None);
+        }
+        if crate::interrupt::take() {
+            return Ok(Some(CommandOutput {
+                stdout: Vec::new(),
+                stderr: b"interrupted\n".to_vec(),
+                exit_code: 130,
+            }));
+        }
+        let Some(name) = expanded.argv.first() else {
+            return Ok(None);
+        };
+        if is_shell_builtin_name(name)
+            || session.functions.contains_key(name)
+            || self.resolve(name).is_some()
+        {
+            return Ok(None);
+        }
+        let mut command = self.native_command(&expanded.argv, sandbox, &session.exports);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(_) => return Ok(None),
+        };
+        if let Some(mut pipe) = child.stdin.take() {
+            let _ = pipe.write_all(input);
+        }
+        let status = child.wait().map_err(|err| ShellError::Module {
+            command: name.clone(),
+            source: anyhow::anyhow!("{err}"),
+        })?;
+        Ok(Some(CommandOutput {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: status.code().unwrap_or(1).max(0) as u32,
+        }))
+    }
+
     fn streamable_native(
         &self,
         pipeline: &Pipeline,
@@ -1224,6 +1281,16 @@ impl Registry {
                         exit_code: 0,
                     }
                 }
+            } else if let Some(result) = self.stream_sink_command(
+                &expanded,
+                &input,
+                session,
+                &sandbox,
+                index,
+                last,
+                pipeline.commands.len(),
+            )? {
+                result
             } else {
                 self.exec_with_env(&expanded, &input, &sandbox, &session.exports)?
             };

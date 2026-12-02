@@ -74,5 +74,10 @@ fn streamed_native_redirect_writes_file() {
         .expect("run");
     assert_eq!(code, 0);
 
+    let code = registry
+        .run_line_streaming("echo hello | cmd /C findstr hello", &[], &mut session)
+        .expect("run");
+    assert_eq!(code, 0);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
