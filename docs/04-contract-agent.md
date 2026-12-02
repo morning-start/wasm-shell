@@ -1,6 +1,6 @@
 # Agent 工具契约（草案）
 
-> 状态：草案 v0.1 · 适用阶段：二 · **未定稿**，字段与 world 名都可能变
+> 状态：草案 v0.2 · 适用阶段：二 · **宿主桥接已实现**（见 [ADR-0055](adr/0055-agent-bridge.md)），WIT world 方案已放弃
 
 ## 为什么需要第二套契约
 
@@ -8,7 +8,11 @@ Shell 用户敲下命令时，意图是显式的；Agent 在 LLM 推理下选择
 
 结论：**共享实现，不共享授权**。模块导出两套薄适配层，宿主按调用者类型选择不同的裁决路径。决策见 [ADR-0004](adr/0004-dual-contract.md)。
 
-## world 草案
+## 已放弃：双 world 组件
+
+原草案要求同一组件导出 `agent-tool` world。实测 wit-bindgen 一次只生成一个 world、组件只能嵌入一个，故改为**宿主桥接**：模块仍是单一 Shell 契约，Agent 调用复用 `Module::exec`，只替换授权路径。
+
+## world 草案（仅存档）
 
 ```wit
 package local:agent@0.1.0;

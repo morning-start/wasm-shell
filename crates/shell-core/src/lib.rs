@@ -12,6 +12,7 @@ use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
+pub mod agent;
 pub mod dispatch;
 pub mod expand;
 pub mod interrupt;
@@ -27,6 +28,7 @@ wasmtime::component::bindgen!({
 /// The WIT `command-output` record, re-exported so callers do not need to
 /// know the generated module path.
 pub use crate::exports::local::shell::command::CommandOutput;
+pub use agent::{call_tool, Denial, ToolDescriptor, ToolInput, ToolOutcome, ToolPolicy};
 pub use dispatch::{Registry, Session, ShellError};
 pub use expand::Vars;
 
