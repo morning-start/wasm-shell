@@ -105,12 +105,15 @@
 ## 阶段三
 
 - `TaskScope` 合成进程树：`&`、`wait`、`jobs`、受限 `kill`；
-- 流式 I/O（评估 WASI 0.3 `stream`/`future`）；
-- 模块库扩展与体积治理；
-- 性能基线（冷启动、每命令开销）；
+- ~~流式 I/O（评估 WASI 0.3）~~ → **已决策：不绑 WASI 0.3**（[ADR-0061](adr/0061-wasm-streaming.md)）；原生段已真流式，wasm 段保持整块契约
+- 模块库扩展与体积治理 → **已建基线**（[11](11-module-size.md)：grep 206 KB，其中 114 KB 是 regexp Unicode 表，已设预算守护）
+- 性能基线 → **已建立并优化**（[10](10-performance.md)：wasm 每命令 32 ms → 1.9 ms，因组件解码被缓存）
 - 从 sidecar 迁移到 ACT 嵌入/签名模型的评估。
 
-**决策点 G3**：WASI 0.3 是否已足够成熟，值得把流式 I/O 绑上去？
+**决策点 G3（已决）**：WASI 0.3 是否已足够成熟，值得把流式 I/O 绑上去？
+→ **否**。wasmtime 51 的 `wasmtime-wasi` 已有 `p3` feature（`component-model-async` + `component-model-bytes`），
+但当前 `exec` 的整块语义对管道内 wasm 级是正确的，改契约需重写全部模块且收益 < 成本。
+详见 [ADR-0061](adr/0061-wasm-streaming.md)。重新评估条件：出现「wasm 模块必须处理几十 MB 输入」的真实需求，或 `p3` 转为默认。
 
 ## 风险
 
