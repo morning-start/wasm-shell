@@ -272,3 +272,70 @@ fn digest_mismatch_refuses_the_sidecar() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn install_refuses_a_digest_mismatch() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-install-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/cat/cat.component.wasm");
+    if !source.is_file() {
+        eprintln!("skipping: build modules/cat first");
+        return;
+    }
+
+    let bogus = format!("sha256:{}", "0".repeat(64));
+    let err = shell_core::install_component(&source, &dir, "cat", &bogus).expect_err("must refuse");
+    assert!(err.to_string().contains("digest mismatch"), "{err}");
+    assert!(
+        !dir.join("cat/cat.component.wasm").exists(),
+        "artifact landed anyway"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn install_copies_a_verified_component() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-install-ok-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/cat/cat.component.wasm");
+    if !source.is_file() {
+        eprintln!("skipping: build modules/cat first");
+        return;
+    }
+
+    let digest = shell_core::agent::file_digest(&source).expect("digest");
+    let installed = shell_core::install_component(&source, &dir, "cat", &digest).expect("install");
+    assert_eq!(installed.name, "cat");
+    assert!(installed.path.is_file());
+
+    // The installed copy is byte-identical, so its digest still matches.
+    assert_eq!(
+        shell_core::agent::file_digest(&installed.path).expect("digest"),
+        digest
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn install_rejects_path_like_names() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-install-name-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/cat/cat.component.wasm");
+    if !source.is_file() {
+        eprintln!("skipping: build modules/cat first");
+        return;
+    }
+    let digest = shell_core::agent::file_digest(&source).expect("digest");
+    let backslash = char::from(92);
+    let mixed: String = ["a", &backslash.to_string(), "b"].concat();
+    for bad in ["..", "a/b", mixed.as_str()] {
+        let err = shell_core::install_component(&source, &dir, bad, &digest)
+            .expect_err("must refuse path-like name");
+        assert!(err.to_string().contains("invalid module name"), "{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

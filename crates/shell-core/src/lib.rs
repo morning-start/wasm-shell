@@ -29,8 +29,8 @@ wasmtime::component::bindgen!({
 /// know the generated module path.
 pub use crate::exports::local::shell::command::CommandOutput;
 pub use agent::{
-    call_tool, list_tools, load_tool_set, load_tools, outcome_json, Capabilities, Denial, Tool,
-    ToolDescriptor, ToolInput, ToolOutcome, ToolPolicy,
+    call_tool, install_component, list_tools, load_tool_set, load_tools, outcome_json,
+    Capabilities, Denial, Installed, Tool, ToolDescriptor, ToolInput, ToolOutcome, ToolPolicy,
 };
 pub use dispatch::{Registry, Session, ShellError};
 pub use expand::Vars;

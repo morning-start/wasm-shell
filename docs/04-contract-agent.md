@@ -113,7 +113,9 @@ Agent 请求调用 tool X
 - 引用方式：必须带 digest，不允许只用 tag；
 - 签名：阶段二末评估 cosign / sigstore，先做 digest 固定。
 
-拉取是**显式动作**：Shell 里需要 `wasm-shell install <ref>`，Agent 宿主由策略决定；不做后台静默更新。
+拉取是**显式动作**：Shell 里需要 `wasm-shell install <source> --name <n> --digest sha256:<hex>`，Agent 宿主由策略决定；不做后台静默更新。
+
+已实现（[ADR-0058](adr/0058-install-digest.md)）：传输交给外部工具，安装强制校验 digest——无 digest、digest 不符、产物无法加载、名字含路径分隔符，全部拒绝且不落盘。
 
 ## Shell 与 Agent 的对照
 

@@ -530,6 +530,57 @@ pub fn load_tool_set(
     Ok(tools)
 }
 
+/// Result of installing one artifact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    pub name: String,
+    pub path: std::path::PathBuf,
+    pub digest: String,
+}
+
+/// Install a component into `modules_dir`, refusing anything that does not
+/// match `expected_digest`.
+///
+/// This is the security-critical half of `wasm-shell install`: fetching is a
+/// separate explicit step (OCI needs TLS, which this crate does not carry),
+/// but nothing lands in the module directory without a digest match.
+pub fn install_component(
+    source: &std::path::Path,
+    modules_dir: &std::path::Path,
+    name: &str,
+    expected_digest: &str,
+) -> Result<Installed> {
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        bail!("invalid module name: {name}");
+    }
+    if !source.is_file() {
+        bail!("source is not a file: {}", source.display());
+    }
+
+    let digest = file_digest(source)?;
+    if !digest.eq_ignore_ascii_case(expected_digest) {
+        bail!("digest mismatch: expected {expected_digest}, got {digest}");
+    }
+
+    // A digest match on a broken artifact is still a broken artifact.
+    let engine = crate::engine()?;
+    Module::load(&engine, source)
+        .map_err(|err| anyhow::anyhow!("component does not load: {err}"))?;
+
+    let target_dir = modules_dir.join(name);
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|err| anyhow::anyhow!("creating {}: {err}", target_dir.display()))?;
+    let target = target_dir.join(format!("{name}.component.wasm"));
+    std::fs::copy(source, &target)
+        .map_err(|err| anyhow::anyhow!("copying to {}: {err}", target.display()))?;
+
+    Ok(Installed {
+        name: name.to_string(),
+        path: target,
+        digest,
+    })
+}
+
 /// The tool catalogue an agent host advertises.
 pub fn list_tools(
     engine: &wasmtime::Engine,

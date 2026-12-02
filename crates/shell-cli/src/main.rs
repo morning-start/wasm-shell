@@ -25,6 +25,12 @@ enum Mode {
     AgentList,
     /// Call one capability module the way an agent host would.
     AgentCall { tool: String, input: String },
+    /// Install a component into the modules directory after checking its digest.
+    Install {
+        source: PathBuf,
+        name: String,
+        digest: String,
+    },
 }
 
 struct Cli {
@@ -135,6 +141,28 @@ fn parse_args() -> Result<Cli> {
                 }
             }
             "-l" | "--list" => mode = Some(Mode::List),
+            "install" => {
+                let source =
+                    PathBuf::from(argv.next().context("install requires a component path")?);
+                let mut name = None;
+                let mut digest = None;
+                while let Some(flag) = argv.next() {
+                    match flag.as_str() {
+                        "--name" => name = argv.next(),
+                        "--digest" => digest = argv.next(),
+                        other => bail!("install: unknown option {other}"),
+                    }
+                }
+                let name = name.unwrap_or_else(|| shell_core::program_name(&source));
+                let digest = digest.context(
+                    "install requires --digest sha256:<hex>; a component without a pinned digest is not installable",
+                )?;
+                mode = Some(Mode::Install {
+                    source,
+                    name,
+                    digest,
+                });
+            }
             "--agent-list" => mode = Some(Mode::AgentList),
             "--agent-call" => {
                 let tool = argv.next().context("--agent-call requires a tool name")?;
@@ -368,6 +396,20 @@ fn run(cli: Cli) -> Result<u8> {
                 shell_core::ToolOutcome::Denied(_) => 126,
                 shell_core::ToolOutcome::Failed(_) => 70,
             })
+        }
+        Mode::Install {
+            source,
+            name,
+            digest,
+        } => {
+            let installed = shell_core::install_component(&source, &cli.modules, &name, &digest)?;
+            println!(
+                "{{\"installed\":\"{}\",\"path\":\"{}\",\"digest\":\"{}\"}}",
+                installed.name,
+                installed.path.display(),
+                installed.digest
+            );
+            Ok(0)
         }
         Mode::Command(line) => {
             let registry =
