@@ -47,3 +47,16 @@
 - Did: 更新执行器概述、管道/变量/函数/算术/数组/trap/作业控制/内置命令各行；新增 `read` 选项行；路线图加 2026-12-02 现状并改状态表。
 - Evidence: 探针脚本输出 `arith=14`、`array=b/3`、`default=fallback`、`local=inner/after=outer`、`readt=2`；全量门禁 `cargo test -p shell-core` 无失败、`cargo test -p shell-cli` → 6 passed。
 - Outcome: done
+## 5. 阶段二第 1 步：Agent 契约进 WIT（回滚）
+
+- Saw: 仓库里 Agent 侧完全没有实现（`capabilities`/`digest`/`oci` 搜索为零），`wit/` 只有 `shell-module`/`shell-guest` 两个 world。
+- Decided: 先把 `agent.wit`（`tool` 接口 + `agent-tool` world）放进仓库，并让 `cat` 声明双 world。
+- Did: 写了 `wit/agent.wit`；改 `build-module.ps1` 支持多 world 与按 world 的 WIT 窗口；给 `cat` 的 `world.txt` 加 `agent-tool`。
+- Evidence（全部失败）：
+  - `package identifier local:shell@0.2.0 does not match previous package name of local:agent@0.1.0` —— 同一目录只能有一个顶层包；
+  - 拆成 `wit/deps/agent.wit` 后：`cannot find import 'cat/gen/interface/local/agent/tool'`；
+  - 改走 `gen-<world>`/`gen-worlds` 后：moon 报 `Cannot find import ... in cat/gen-worlds/agent-tool@0.0.0`；
+  - 最终单 world 生成成功（cat 9807 B），但 `echo` 运行时 panic（`error while executing at wasm backtrace`），全量测试大面积失败；
+  - 关键约束：**wit-bindgen 只能生成一个 world，且总是写 ./gen**；一个组件只能链接并嵌入一个 world。
+- Outcome: dead end —— 已 `git checkout -- modules scripts` 与 `git clean` 全量回滚，四个模块重建后 `cargo test -p shell-core` 无失败、`cargo test -p shell-cli` 6 passed，工作区干净。
+- 下一步建议：双契约不应靠"一个组件嵌两个 world"，而应**两个组件产物**（`cat.shell.wasm` 与 `cat.agent.wasm`）共享同一份 MoonBit 实现；或在宿主侧把 Agent 调用桥到现有 Shell 组件。下次开工前先确认这条路线。
