@@ -1232,6 +1232,16 @@ impl Registry {
                 self.kill_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("disown") {
                 self.disown_builtin(&expanded.argv[1..], session)
+            } else if matches!(
+                expanded.argv.first().map(String::as_str),
+                Some("fg" | "bg" | "coproc" | "suspend")
+            ) {
+                let name = expanded.argv.first().cloned().unwrap_or_default();
+                CommandOutput {
+                    stdout: Vec::new(),
+                    stderr: format!("{name}: job control is not supported\n").into_bytes(),
+                    exit_code: 2,
+                }
             } else if expanded.argv.first().map(String::as_str) == Some("type") {
                 self.type_builtin(&expanded.argv[1..], session)
             } else if expanded.argv.first().map(String::as_str) == Some("shift") {
@@ -2537,6 +2547,10 @@ fn is_shell_builtin_name(name: &str) -> bool {
             | "wait"
             | "kill"
             | "disown"
+            | "fg"
+            | "bg"
+            | "coproc"
+            | "suspend"
             | "shift"
             | "local"
             | "break"

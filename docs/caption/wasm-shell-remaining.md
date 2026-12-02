@@ -1,0 +1,28 @@
+# Caption: wasm-shell 剩余项收尾
+
+- Task: 按既定目标收尾 wasm-shell 剩余内容：补作业控制/读取等 Bash 缺口，补 Windows 细节测试，并把过时的兼容性文档对齐到当前实现。
+- Criteria:
+  1. `fg`/`bg` 按兼容性文档返回可搜索的"不支持"文案与非零退出码，并有测试。
+  2. `read -t`/`-s` 至少有一个明确行为（实现或显式报错），有测试。
+  3. UNC 路径与 CRLF 行为有测试覆盖。
+  4. `docs/05-compatibility.md` 与 `docs/09-roadmap.md` 不再声称已实现能力为"计划/不支持"。
+  5. `cargo test -p shell-core` 与 `cargo test -p shell-cli` 全绿。
+- Gate: `cargo test -p shell-core && cargo test -p shell-cli`
+- Flow: A（代码），文档更新作为最后一步
+- Approved: 用户指示"继续剩下内容"（2026-12-02），沿用既有目标
+
+## Plan
+
+- [x] 1. `fg`/`bg` 返回（entry 1）"job control is not supported"（退出码 2），新增负向测试。 | check: `cargo test -p shell-core --test negative`
+- [ ] 2. `read -t`/`-s` 明确行为并测试。 | check: `cargo test -p shell-core --test source_read`
+- [ ] 3. UNC 路径与 CRLF 行为测试。 | check: `cargo test -p shell-core --test windows_paths`
+- [ ] 4. 刷新 `05-compatibility.md` 与 `09-roadmap.md` 的过时声明。 | check: 文档自查 + 全量测试
+
+## Entries
+## 1. 作业控制内建的显式拒绝
+
+- Saw: `fg`/`bg` 目前落到命令查找，返回 127 `command not found`，与兼容性文档约定的"可搜索的不支持文案"不符；`coproc` 由解析器返回 `this construct ... not supported`。
+- Decided: 把 `fg`/`bg`/`suspend` 注册为内建，统一返回 `<name>: job control is not supported`，退出码 2；`coproc` 仍由解析器拒绝。
+- Did: 在 dispatch 的内建分支处理三个名字，加入内建名表；新增 `tests/negative.rs`。
+- Evidence: `cargo test -p shell-core --test negative` → `1 passed`。
+- Outcome: done
