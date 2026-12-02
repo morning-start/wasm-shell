@@ -1,0 +1,11 @@
+{
+  "name": "cat",
+  "version": "0.2.0",
+  "permissions": {
+    "fs": { "read": ["."], "write": [] },
+    "env": [],
+    "net": [],
+    "clock": false,
+    "random": false
+  }
+}

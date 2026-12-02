@@ -344,14 +344,23 @@ fn run(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Mode::AgentCall { tool, input } => {
-            let tools = shell_core::load_tools(&engine, &cli.modules)?;
+            let tool_set = shell_core::load_tool_set(&engine, &cli.modules)?;
+            let mut tools = std::collections::BTreeMap::new();
+            for (name, entry) in tool_set {
+                tools.insert(name, entry.module);
+            }
             let parsed = match shell_core::ToolInput::parse(&input) {
                 Ok(parsed) => parsed,
                 Err(err) => anyhow::bail!("{err} (input was {:?})", input),
             };
-            // Deny-by-default: the CLI only approves what the caller asks for
-            // explicitly, and always with the session sandbox.
-            let policy = shell_core::ToolPolicy::deny_all().allow(tool.clone(), agent_sandbox);
+            // Deny-by-default, and the module's declaration only narrows what
+            // the session already granted: a sidecar never widens the sandbox.
+            let declared = shell_core::Capabilities::load(
+                &cli.modules.join(format!("{tool}/{tool}.component.wasm")),
+            )?
+            .unwrap_or_default();
+            let granted = declared.narrow(&agent_sandbox);
+            let policy = shell_core::ToolPolicy::deny_all().allow(tool.clone(), granted);
             let outcome = shell_core::call_tool(&engine, &tools, &tool, &parsed, &policy);
             println!("{}", shell_core::outcome_json(&outcome));
             Ok(match outcome {

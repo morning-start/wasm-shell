@@ -156,3 +156,60 @@ fn tool_catalogue_and_outcome_json() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+#[test]
+fn capabilities_parse_and_narrow_the_sandbox() {
+    let json = r#"{"name":"cat","version":"0.2.0","permissions":{"fs":{"read":["."],"write":[]},"env":[],"net":[],"clock":false,"random":false}}"#;
+    let caps = shell_core::Capabilities::parse(json).expect("parse");
+    assert_eq!(caps.name, "cat");
+    assert_eq!(caps.read, vec![".".to_string()]);
+    assert!(caps.write.is_empty());
+    assert!(!caps.clock);
+
+    // Typos must fail instead of silently widening the request.
+    assert!(shell_core::Capabilities::parse(r#"{"permissions":{"fs":{"reed":["."]}}}"#).is_err());
+    assert!(shell_core::Capabilities::parse(r#"{"bogus":1}"#).is_err());
+    assert!(shell_core::Capabilities::parse(r#"{"permissions":{"env":"PATH"}}"#).is_err());
+}
+
+#[test]
+fn undeclared_filesystem_access_is_removed() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-caps-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let (_engine, _map, sandbox) = modules(&dir);
+
+    let no_fs = shell_core::Capabilities::parse(r#"{"permissions":{}}"#).expect("parse");
+    let narrowed = no_fs.narrow(&sandbox);
+    assert!(
+        narrowed.mounts.is_empty(),
+        "module that asked for nothing still got {:?}",
+        narrowed.mounts
+    );
+
+    let read_only =
+        shell_core::Capabilities::parse(r#"{"permissions":{"fs":{"read":["."]}}}"#).expect("parse");
+    let narrowed = read_only.narrow(&sandbox);
+    assert_eq!(narrowed.mounts.len(), 1);
+    assert_eq!(narrowed.mounts[0].access, Access::ReadOnly);
+
+    let wants_write = shell_core::Capabilities::parse(r#"{"permissions":{"fs":{"write":["."]}}}"#)
+        .expect("parse");
+    let narrowed = wants_write.narrow(&sandbox);
+    // The host sandbox is read-only, so a write request cannot upgrade it.
+    assert_eq!(narrowed.mounts[0].access, Access::ReadOnly);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tool_set_keeps_declared_capabilities() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+    let engine = shell_core::engine().expect("engine");
+    let tools = shell_core::load_tool_set(&engine, &dir).expect("load");
+    let cat = tools.get("cat").expect("cat tool");
+    let caps = cat
+        .capabilities
+        .as_ref()
+        .expect("cat declares capabilities");
+    assert_eq!(caps.name, "cat");
+    assert_eq!(caps.read, vec![".".to_string()]);
+}

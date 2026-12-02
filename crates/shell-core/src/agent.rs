@@ -207,6 +207,210 @@ pub fn load_tools(
     Ok(tools)
 }
 
+/// A module's `capabilities.json`: what it *applies for*. A declaration is a
+/// request, never a grant — the host still decides, and only the stricter of
+/// (declaration, policy) is granted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    pub name: String,
+    pub version: String,
+    /// Guest paths the module applies to read.
+    pub read: Vec<String>,
+    /// Guest paths the module applies to write.
+    pub write: Vec<String>,
+    /// Environment variables it applies to read.
+    pub env: Vec<String>,
+    /// `host:port` pairs it applies to reach.
+    pub net: Vec<String>,
+    pub clock: bool,
+    pub random: bool,
+}
+
+impl Capabilities {
+    /// Parse the sidecar. Unknown fields are refused so a typo cannot quietly
+    /// widen what a module appears to request.
+    pub fn parse(json: &str) -> Result<Self> {
+        let value = Json::parse(json.trim())
+            .map_err(|err| anyhow::anyhow!("invalid capabilities JSON: {err}"))?;
+        let Json::Object(map) = value else {
+            bail!("capabilities.json must be a JSON object");
+        };
+        let mut caps = Self::default();
+        for (key, value) in map {
+            match key.as_str() {
+                "name" => caps.name = string_field("name", value)?,
+                "version" => caps.version = string_field("version", value)?,
+                "permissions" => {
+                    let Json::Object(perms) = value else {
+                        bail!("permissions must be an object");
+                    };
+                    for (key, value) in perms {
+                        match key.as_str() {
+                            "fs" => {
+                                let Json::Object(fs) = value else {
+                                    bail!("permissions.fs must be an object");
+                                };
+                                for (key, value) in fs {
+                                    match key.as_str() {
+                                        "read" => {
+                                            caps.read = string_list("permissions.fs.read", value)?
+                                        }
+                                        "write" => {
+                                            caps.write = string_list("permissions.fs.write", value)?
+                                        }
+                                        other => bail!("unknown permission field: {other}"),
+                                    }
+                                }
+                            }
+                            "env" => caps.env = string_list("permissions.env", value)?,
+                            "net" => caps.net = string_list("permissions.net", value)?,
+                            "clock" => caps.clock = bool_field("permissions.clock", value)?,
+                            "random" => caps.random = bool_field("permissions.random", value)?,
+                            other => bail!("unknown permission field: {other}"),
+                        }
+                    }
+                }
+                other => bail!("unknown capabilities field: {other}"),
+            }
+        }
+        Ok(caps)
+    }
+
+    /// Load `capabilities.json` next to a component, if there is one.
+    pub fn load(component: &std::path::Path) -> Result<Option<Self>> {
+        let sidecar = component.with_file_name("capabilities.json");
+        if !sidecar.is_file() {
+            return Ok(None);
+        }
+        let text = std::fs::read_to_string(&sidecar)
+            .map_err(|err| anyhow::anyhow!("reading {}: {err}", sidecar.display()))?;
+        Self::parse(&text).map(Some)
+    }
+
+    /// Narrow a host sandbox to what the module asked for **and** the host
+    /// granted. A declaration never adds a mount the host did not offer.
+    pub fn narrow(&self, sandbox: &crate::Sandbox) -> crate::Sandbox {
+        if self.read.is_empty() && self.write.is_empty() {
+            // No filesystem application: the module gets nothing.
+            return crate::Sandbox {
+                mounts: Vec::new(),
+                root_host: sandbox.root_host.clone(),
+            };
+        }
+        let mut mounts = Vec::new();
+        for mount in &sandbox.mounts {
+            let wants_read = self.read.iter().any(|path| covers(path, &mount.guest));
+            let wants_write = self.write.iter().any(|path| covers(path, &mount.guest));
+            if !wants_read && !wants_write {
+                continue;
+            }
+            let access = if wants_write && mount.access == crate::Access::ReadWrite {
+                crate::Access::ReadWrite
+            } else {
+                crate::Access::ReadOnly
+            };
+            mounts.push(crate::Mount {
+                host: mount.host.clone(),
+                guest: mount.guest.clone(),
+                access,
+            });
+        }
+        crate::Sandbox {
+            mounts,
+            root_host: sandbox.root_host.clone(),
+        }
+    }
+}
+
+/// Does a declared guest path cover the mount at `guest`?
+fn covers(declared: &str, guest: &str) -> bool {
+    if declared == "*" {
+        return true;
+    }
+    let declared = declared.trim_end_matches('/');
+    guest == "."
+        || declared == "."
+        || guest == declared
+        || guest.starts_with(&format!("{declared}/"))
+}
+
+fn string_field(name: &str, value: Json) -> Result<String> {
+    match value {
+        Json::String(text) => Ok(text),
+        _ => bail!("{name} must be a string"),
+    }
+}
+
+fn string_list(name: &str, value: Json) -> Result<Vec<String>> {
+    let Json::Array(items) = value else {
+        bail!("{name} must be an array of strings");
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            Json::String(text) => out.push(text),
+            _ => bail!("{name} must be an array of strings"),
+        }
+    }
+    Ok(out)
+}
+
+fn bool_field(name: &str, value: Json) -> Result<bool> {
+    match value {
+        Json::Bool(flag) => Ok(flag),
+        _ => bail!("{name} must be a boolean"),
+    }
+}
+
+/// A loaded tool: the module plus whatever it applied for.
+pub struct Tool {
+    pub module: Module,
+    pub capabilities: Option<Capabilities>,
+}
+
+/// Every module in `dir` as a tool, keeping capability sidecars that parse.
+pub fn load_tool_set(
+    engine: &wasmtime::Engine,
+    dir: impl AsRef<std::path::Path>,
+) -> Result<BTreeMap<String, Tool>> {
+    let dir = dir.as_ref();
+    let mut tools = BTreeMap::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(tools),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let component = if path.is_dir() {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            path.join(format!("{name}.component.wasm"))
+        } else if path.extension().and_then(|e| e.to_str()) == Some("wasm") {
+            path.clone()
+        } else {
+            continue;
+        };
+        if !component.is_file() {
+            continue;
+        }
+        let name = crate::program_name(&component);
+        let Ok(module) = Module::load(engine, &component) else {
+            continue;
+        };
+        let capabilities = Capabilities::load(&component).ok().flatten();
+        tools.insert(
+            name,
+            Tool {
+                module,
+                capabilities,
+            },
+        );
+    }
+    Ok(tools)
+}
+
 /// The tool catalogue an agent host advertises.
 pub fn list_tools(
     engine: &wasmtime::Engine,

@@ -131,7 +131,9 @@ Agent 请求调用 tool X
 - `shell_core::agent`：`ToolPolicy`（默认 `deny_all()`）、`ToolInput`（`{"args":[...],"stdin":"..."}`）、`call_tool`、`list_tools`、`outcome_json`；
 - 拒绝是结构化的 `Denial`（`NotApproved`/`NoSandbox`/`UnknownTool`），CLI 退出码 126；
 - CLI 演示：`shell-cli --agent-list`、`echo '{"args":["hi"]}' | shell-cli --agent-call echo -`；
-- 测试 `tests/agent_tool.rs` 覆盖默认拒绝、批准后执行、未知工具、沙箱越界、输入校验。
+- 测试 `tests/agent_tool.rs` 覆盖默认拒绝、批准后执行、未知工具、沙箱越界、输入校验；
+- `capabilities.json` 已实现（[ADR-0056](adr/0056-capabilities.md)）：只做**收窄**，未知字段报错，未申请文件系统即无挂载；
+- `modules/cat/capabilities.json` 是第一个真实 sidecar。
 
 ## 待定问题
 
