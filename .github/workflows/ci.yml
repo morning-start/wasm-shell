@@ -4,19 +4,54 @@ on:
   push:
   pull_request:
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # Linux: the shell itself, no modules. Fast and dependency-free.
+  test-no-modules:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Format
         run: cargo fmt --all -- --check
+      # Without built modules the shell can run builtins, and tests that need a
+      # wasm stage fail. That is expected here; the modules job covers them.
+      - name: Builtins only
+        run: cargo test -p shell-core --test dispatch --test cwd --test glob
+      - name: Release build
+        run: cargo build -p shell-cli --release
+
+  # Windows: the real suite. Needs the MoonBit toolchain because echo, cat, ls
+  # and grep are wasm modules, not builtins.
+  test-with-modules:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install MoonBit
+        shell: pwsh
+        run: |
+          iwr https://cli.moonbitlang.com/install/powershell.ps1 -useb | iex
+          moon version
+
+      - name: Install wasm-tools
+        run: cargo install wasm-tools --locked
+
+      - name: Build modules
+        shell: pwsh
+        run: ./scripts/build-all.ps1
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
       - name: Tests
-        run: cargo test -p shell-core
+        run: cargo test -p shell-core -- --test-threads=1
+
+      - name: CLI tests
+        run: cargo test -p shell-cli
+
       - name: Release build
         run: cargo build -p shell-cli --release

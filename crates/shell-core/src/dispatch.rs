@@ -299,9 +299,20 @@ impl Registry {
         let dir = dir.as_ref();
         let mut entries = BTreeMap::new();
 
-        for entry in std::fs::read_dir(dir)
-            .map_err(|err| anyhow::anyhow!("reading modules directory {}: {err}", dir.display()))?
-        {
+        // A missing modules directory is not an error: the shell still has
+        // builtins and native commands, and a fresh checkout has no built
+        // modules yet. Only an unreadable-but-present directory is reported.
+        let read_dir = match std::fs::read_dir(dir) {
+            Ok(read_dir) => Some(read_dir),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => {
+                return Err(anyhow::anyhow!(
+                    "reading modules directory {}: {err}",
+                    dir.display()
+                ))
+            }
+        };
+        for entry in read_dir.into_iter().flatten() {
             let entry = entry?;
             let path = entry.path();
             if path.is_dir() {

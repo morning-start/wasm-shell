@@ -61,13 +61,26 @@ cargo run -q -p shell-cli -- examples/scripts/control.sh alpha beta
 cargo run -q -p shell-cli -- -i
 ```
 
-支持简单命令、`|` 管道、`;`/`&&`/`||` 列表、`if`/`for`/`while`/`until` 控制流、`test`/`[`/`true`/`false` 内置、命令替换 `$(...)`/反引号、未加引号展开的 field splitting、重定向、`$VAR`/`${VAR}`/`${#VAR}`/`$?`、`FOO=bar` 赋值与 `*`/`?`/`[...]` glob；文件访问默认只读 cwd，多挂载用 `--allow-dir`，写权限用 `--write` 或 `:rw` 显式开启。函数、`case`、`break`/`continue`、后台 `&`、`|`/`|&` 仍返回 `not supported yet`；field splitting 只区分“整词有引号/无引号”，未做逐段 IFS。`ls` 支持 `-a`/`-A`/`-1`，始终一行一个（不做 TTY 列布局）；`grep` 支持 `-i/-v/-n/-c/-l/-q/-h/-F/-E/-e`，正则方言是 MoonBit 的 Perl 风格引擎（不是 POSIX BRE/ERE）。
+支持简单命令、`|` 管道、`;`/`&&`/`||` 列表、`if`/`for`/`while`/`until` 控制流、`test`/`[`/`true`/`false` 内置、命令替换 `$(...)`/反引号、未加引号展开的 field splitting、重定向、`$VAR`/`${VAR}`/`${#VAR}`/`$?`、`FOO=bar` 赋值与 `*`/`?`/`[...]` glob；文件访问默认只读 cwd，多挂载用 `--allow-dir`，写权限用 `--write` 或 `:rw` 显式开启。函数、`case`、`break`/`continue`、后台 `&` 与 `jobs`/`wait`/`disown`、`|`/`|&` 均可用；field splitting 只按空白切分，**不识别自定义 `IFS`**（`IFS=:` 后 `$y` 不会按冒号拆开）。`ls` 支持 `-a`/`-A`/`-1`，始终一行一个（不做 TTY 列布局）；`grep` 支持 `-i/-v/-n/-c/-l/-q/-h/-F/-E/-e`，正则方言是 MoonBit 的 Perl 风格引擎（不是 POSIX BRE/ERE）。
 
-测试（组件未构建时自动跳过）：
+测试前必须先构建能力模块——`echo`、`cat`、`ls`、`grep` 都是 wasm 模块而非常规内建，没有它们连管道都跑不起来：
+
+```powershell
+./scripts/build-all.ps1          # Windows
+```
+
+```bash
+./scripts/build-all.sh           # Linux/macOS
+```
+
+然后：
 
 ```bash
 cargo test -p shell-core
+cargo test -p shell-cli
 ```
+
+没有构建模块时，内建命令仍可用（registry 允许模块目录缺失），但依赖 wasm 阶段的测试会失败——这是有意的，静默跳过会让 CI 假绿。
 
 ## 仓库结构
 
