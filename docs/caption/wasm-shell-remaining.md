@@ -15,7 +15,7 @@
 
 - [x] 1. `fg`/`bg` 返回（entry 1）"job control is not supported"（退出码 2），新增负向测试。 | check: `cargo test -p shell-core --test negative`
 - [x] 2. `read -t`/`-s` 明确行为并测试（entry 2）。 | check: `cargo test -p shell-core --test source_read`
-- [ ] 3. UNC 路径与 CRLF 行为测试。 | check: `cargo test -p shell-core --test windows_paths`
+- [x] 3. UNC 路径与 CRLF 行为测试（entry 3）。 | check: `cargo test -p shell-core --test windows_paths`
 - [ ] 4. 刷新 `05-compatibility.md` 与 `09-roadmap.md` 的过时声明。 | check: 文档自查 + 全量测试
 
 ## Entries
@@ -32,4 +32,11 @@
 - Decided: `-s` 在非交互输入下等价于无操作（本就没有回显）；`-t` 明确返回 `read: -t is not supported`、退出码 2，避免假装实现了超时。
 - Did: 在参数解析中分开处理两个选项，新增两条用例。
 - Evidence: `cargo test -p shell-core --test source_read` → `2 passed`。
+- Outcome: done
+## 3. UNC 与 CRLF 回归测试
+
+- Saw: 现有 `windows_paths.rs` 只覆盖超长路径；UNC 与 CRLF 没有用例，兼容性文档却已声称支持。
+- Decided: 用两个回归用例固定现状，不新增实现。
+- Did: `unc_guest_path_is_rejected` 断言 `ls //server/share` 非零且含 permission denied；`crlf_script_runs_without_trailing_carriage_returns` 断言 CRLF 脚本输出恰好 `one\ntwo\n`。
+- Evidence: `cargo test -p shell-core --test windows_paths` → `3 passed`。
 - Outcome: done
