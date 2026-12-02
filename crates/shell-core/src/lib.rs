@@ -28,7 +28,10 @@ wasmtime::component::bindgen!({
 /// The WIT `command-output` record, re-exported so callers do not need to
 /// know the generated module path.
 pub use crate::exports::local::shell::command::CommandOutput;
-pub use agent::{call_tool, Denial, ToolDescriptor, ToolInput, ToolOutcome, ToolPolicy};
+pub use agent::{
+    call_tool, list_tools, load_tools, outcome_json, Denial, ToolDescriptor, ToolInput,
+    ToolOutcome, ToolPolicy,
+};
 pub use dispatch::{Registry, Session, ShellError};
 pub use expand::Vars;
 

@@ -114,4 +114,45 @@ fn tool_input_parses_and_rejects_unknown_fields() {
     assert!(ToolInput::parse(r#"{"bogus":1}"#).is_err());
     assert!(ToolInput::parse("[]").is_err());
     assert_eq!(ToolInput::parse("  ").expect("blank"), ToolInput::default());
+
+    // Windows argv quoting leaves the object wrapped in one lost pair of quotes.
+    let mut quoted_blob = String::new();
+    quoted_blob.push('"');
+    quoted_blob.push_str("{\"args\":[\"hi\"]}");
+    quoted_blob.push('"');
+    let quoted = ToolInput::parse(&quoted_blob).expect("retry");
+    assert_eq!(quoted.args, vec!["hi".to_string()]);
+}
+#[test]
+fn tool_catalogue_and_outcome_json() {
+    let dir = std::env::temp_dir().join(format!("wasm-shell-agent-list-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("a.txt"), "catalogue-ok").expect("write");
+    let (engine, map, sandbox) = modules(&dir);
+
+    let catalogue = shell_core::list_tools(&engine, &map);
+    assert_eq!(catalogue.len(), 1);
+    assert_eq!(catalogue[0].name, "cat");
+    assert!(catalogue[0].input_schema.contains("\"args\""));
+
+    let policy = ToolPolicy::deny_all().allow("cat", sandbox);
+    let input = ToolInput {
+        args: vec!["a.txt".to_string()],
+        stdin: Vec::new(),
+    };
+    let json = shell_core::outcome_json(&agent::call_tool(&engine, &map, "cat", &input, &policy));
+    assert!(json.contains("\"ok\":true"), "{json}");
+    assert!(json.contains("catalogue-ok"), "{json}");
+
+    let denied = shell_core::outcome_json(&agent::call_tool(
+        &engine,
+        &map,
+        "cat",
+        &input,
+        &ToolPolicy::deny_all(),
+    ));
+    assert!(denied.contains("\"ok\":false"), "{denied}");
+    assert!(denied.contains("not approved"), "{denied}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

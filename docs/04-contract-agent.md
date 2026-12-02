@@ -126,6 +126,13 @@ Agent 请求调用 tool X
 | 输出用途 | 终端 / 管道 | 回填给模型，需防注入 |
 | 失败语义 | 退出码 | 结构化错误，模型可读 |
 
+## 已实现（v0.2）
+
+- `shell_core::agent`：`ToolPolicy`（默认 `deny_all()`）、`ToolInput`（`{"args":[...],"stdin":"..."}`）、`call_tool`、`list_tools`、`outcome_json`；
+- 拒绝是结构化的 `Denial`（`NotApproved`/`NoSandbox`/`UnknownTool`），CLI 退出码 126；
+- CLI 演示：`shell-cli --agent-list`、`echo '{"args":["hi"]}' | shell-cli --agent-call echo -`；
+- 测试 `tests/agent_tool.rs` 覆盖默认拒绝、批准后执行、未知工具、沙箱越界、输入校验。
+
 ## 待定问题
 
 1. 一个组件同时导出 `command` 与 `tool` 时，world 是合并还是并列？倾向：保持两个独立 world，模块同时导出两个接口。

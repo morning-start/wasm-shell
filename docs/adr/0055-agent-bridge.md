@@ -21,5 +21,6 @@ wit-bindgen 一次只生成一个 world 且总是写 `./gen`；一个组件只�
 ## 限制
 
 - 尚未接入 `capabilities.json` sidecar；
-- 尚未提供 MCP 通道与 CLI 子命令；
+- MCP 通道未接入；CLI 只提供 `--agent-list` / `--agent-call <tool> -` 用于演示；
+- Windows argv 会把 JSON 里的引号吃掉，故 `--agent-call` 从 stdin 读输入。
 - 输出为 lossy UTF-8 文本，二进制结果仅保留替换字符。

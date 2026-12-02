@@ -169,7 +169,77 @@ impl ToolInput {
     }
 }
 
-fn json_escape(text: &str) -> String {
+/// Load every module in `dir` for agent use, keyed by tool name.
+///
+/// Only modules that load cleanly are exposed; a broken component simply is
+/// not a tool, so an agent cannot be told about something it cannot call.
+pub fn load_tools(
+    engine: &wasmtime::Engine,
+    dir: impl AsRef<std::path::Path>,
+) -> Result<BTreeMap<String, Module>> {
+    let dir = dir.as_ref();
+    let mut tools = BTreeMap::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(tools),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let component = if path.is_dir() {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            path.join(format!("{name}.component.wasm"))
+        } else if path.extension().and_then(|e| e.to_str()) == Some("wasm") {
+            path.clone()
+        } else {
+            continue;
+        };
+        if !component.is_file() {
+            continue;
+        }
+        let name = crate::program_name(&component);
+        if let Ok(module) = Module::load(engine, &component) {
+            tools.insert(name, module);
+        }
+    }
+    Ok(tools)
+}
+
+/// The tool catalogue an agent host advertises.
+pub fn list_tools(
+    engine: &wasmtime::Engine,
+    tools: &BTreeMap<String, Module>,
+) -> Vec<ToolDescriptor> {
+    let _ = engine;
+    tools
+        .keys()
+        .map(|name| ToolDescriptor {
+            name: name.clone(),
+            description: format!("run the {name} capability module"),
+            input_schema: r#"{"type":"object","properties":{"args":{"type":"array","items":{"type":"string"}},"stdin":{"type":"string"}},"additionalProperties":false}"#.to_string(),
+        })
+        .collect()
+}
+
+/// Render one outcome as the JSON an agent host returns to a model.
+pub fn outcome_json(outcome: &ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Ok { content_json } => {
+            format!("{{\"ok\":true,\"result\":{content_json}}}")
+        }
+        ToolOutcome::Denied(denial) => format!(
+            "{{\"ok\":false,\"denied\":\"{}\"}}",
+            json_escape(&denial.to_string())
+        ),
+        ToolOutcome::Failed(message) => {
+            format!("{{\"ok\":false,\"error\":\"{}\"}}", json_escape(message))
+        }
+    }
+}
+
+pub(crate) fn json_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     for ch in text.chars() {
         match ch {
@@ -215,6 +285,7 @@ impl Json {
         let mut parser = Parser {
             bytes: text.as_bytes(),
             pos: 0,
+            retried_outer_quotes: false,
         };
         let value = parser.value()?;
         parser.skip_ws();
@@ -228,6 +299,7 @@ impl Json {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    retried_outer_quotes: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -243,6 +315,22 @@ impl<'a> Parser<'a> {
 
     fn value(&mut self) -> Result<Json, String> {
         self.skip_ws();
+        // Windows argv quoting strips inner quotes before they reach us, so a
+        // blob wrapped in one redundant pair of quotes is retried bare.
+        if !self.retried_outer_quotes
+            && self.bytes.first() == Some(&b'"')
+            && self.bytes.last() == Some(&b'"')
+            && self.bytes.len() > 2
+        {
+            self.retried_outer_quotes = true;
+            let inner = &self.bytes[1..self.bytes.len() - 1];
+            let retry = Json::parse(std::str::from_utf8(inner).unwrap_or(""));
+            if retry.is_ok() {
+                self.pos = self.bytes.len();
+                return retry;
+            }
+            self.retried_outer_quotes = true;
+        }
         match self.bytes.get(self.pos) {
             Some(b'{') => self.object(),
             Some(b'[') => self.array(),

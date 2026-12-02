@@ -21,6 +21,10 @@ enum Mode {
     Repl,
     /// List registered commands.
     List,
+    /// Advertise the capability modules as agent tools.
+    AgentList,
+    /// Call one capability module the way an agent host would.
+    AgentCall { tool: String, input: String },
 }
 
 struct Cli {
@@ -131,6 +135,25 @@ fn parse_args() -> Result<Cli> {
                 }
             }
             "-l" | "--list" => mode = Some(Mode::List),
+            "--agent-list" => mode = Some(Mode::AgentList),
+            "--agent-call" => {
+                let tool = argv.next().context("--agent-call requires a tool name")?;
+                // Read the JSON object from the rest of the line (joined back
+                // with single spaces) or, with `-`, from stdin: Windows argv
+                // quoting drops the inner quotes a JSON object needs.
+                let mut parts: Vec<String> = argv.by_ref().collect();
+                let input = if parts.len() == 1 && parts[0] == "-" {
+                    let mut buffer = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)
+                        .context("reading tool input from stdin")?;
+                    buffer
+                } else if parts.is_empty() {
+                    context_missing_input()?
+                } else {
+                    parts.drain(..).collect::<Vec<_>>().join(" ")
+                };
+                mode = Some(Mode::AgentCall { tool, input });
+            }
             "-i" | "--interactive" => mode = Some(Mode::Repl),
             "-V" | "--version" => {
                 println!("wasm-shell {}", env!("CARGO_PKG_VERSION"));
@@ -183,6 +206,9 @@ fn run(cli: Cli) -> Result<u8> {
     let sandbox = Sandbox::new(mounts)?;
     let vars = Vars::from_pairs(cli.env.iter().cloned());
     let job_limits = (cli.job_memory_mb, cli.job_processes, cli.job_cpu_percent);
+
+    // Built up-front: agent calls need the same mounts as the shell.
+    let agent_sandbox = sandbox_for_call(&cli)?;
 
     match cli.mode {
         Mode::Component { path, args } => {
@@ -307,6 +333,33 @@ fn run(cli: Cli) -> Result<u8> {
             }
             Ok(0)
         }
+        Mode::AgentList => {
+            let tools = shell_core::load_tools(&engine, &cli.modules)?;
+            for descriptor in shell_core::list_tools(&engine, &tools) {
+                println!(
+                    "{{\"name\":\"{}\",\"description\":\"{}\",\"inputSchema\":{}}}",
+                    descriptor.name, descriptor.description, descriptor.input_schema
+                );
+            }
+            Ok(0)
+        }
+        Mode::AgentCall { tool, input } => {
+            let tools = shell_core::load_tools(&engine, &cli.modules)?;
+            let parsed = match shell_core::ToolInput::parse(&input) {
+                Ok(parsed) => parsed,
+                Err(err) => anyhow::bail!("{err} (input was {:?})", input),
+            };
+            // Deny-by-default: the CLI only approves what the caller asks for
+            // explicitly, and always with the session sandbox.
+            let policy = shell_core::ToolPolicy::deny_all().allow(tool.clone(), agent_sandbox);
+            let outcome = shell_core::call_tool(&engine, &tools, &tool, &parsed, &policy);
+            println!("{}", shell_core::outcome_json(&outcome));
+            Ok(match outcome {
+                shell_core::ToolOutcome::Ok { .. } => 0,
+                shell_core::ToolOutcome::Denied(_) => 126,
+                shell_core::ToolOutcome::Failed(_) => 70,
+            })
+        }
         Mode::Command(line) => {
             let registry =
                 Registry::discover(engine, &cli.modules, sandbox)?.allow_native(!cli.sandbox);
@@ -322,6 +375,29 @@ fn run(cli: Cli) -> Result<u8> {
             }
         }
     }
+}
+
+/// The sandbox an approved agent call may use: the same mounts the shell got,
+/// so an approved tool cannot reach further than the calling session.
+fn sandbox_for_call(cli: &Cli) -> Result<Sandbox> {
+    let mut mounts = vec![Mount {
+        host: cli.root.clone(),
+        guest: ".".to_string(),
+        access: if cli.root_writable {
+            Access::ReadWrite
+        } else {
+            Access::ReadOnly
+        },
+    }];
+    mounts.extend(cli.allow.iter().cloned());
+    if !mounts.iter().any(|mount| mount.guest == "/tmp") {
+        mounts.push(Mount {
+            host: std::env::temp_dir(),
+            guest: "/tmp".to_string(),
+            access: Access::ReadOnly,
+        });
+    }
+    Sandbox::new(mounts)
 }
 
 fn write_output(output: &shell_core::CommandOutput) -> Result<()> {
@@ -435,6 +511,10 @@ fn render_prompt(raw: &str, session: &Session) -> String {
         }
     }
     out
+}
+
+fn context_missing_input<T>() -> Result<T> {
+    anyhow::bail!("--agent-call requires a JSON input object (or - to read stdin)")
 }
 
 fn configure_job(registry: Registry, limits: (Option<u64>, Option<u32>, Option<u32>)) -> Registry {
